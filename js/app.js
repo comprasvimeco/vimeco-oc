@@ -78,7 +78,95 @@ function setupOCNumberEdit() {
   input.addEventListener('blur', confirmEdit);
 }
 
+// ---- Fecha de emisión (editable, como el número) ----
+// Sin tocarla, la OC sale con la fecha del día. Con una fecha a mano, esa fecha va
+// al PDF, al historial (también `timestamp`, para que Reportes la cuente en su mes)
+// y a la carpeta de Drive.
+function fechaEmisionOC() {
+  if (!manualOCFecha) return new Date();
+  const [y, m, d] = manualOCFecha.split('-').map(Number);
+  const ahora = new Date();
+  return new Date(y, m - 1, d, ahora.getHours(), ahora.getMinutes(), ahora.getSeconds());
+}
+
+function refreshOCDateDisplay() {
+  $('date-display').textContent = formatDateDisplay(fechaEmisionOC());
+  $('date-display').classList.toggle('oc-date-manual', !!manualOCFecha);
+  $('btn-clear-oc-date').classList.toggle('hidden', !manualOCFecha);
+}
+
+function clearManualOCFecha() {
+  manualOCFecha = null;
+  refreshOCDateDisplay();
+}
+
+// Lo que la OC lleva por la fecha elegida a mano (vacío si sale con la de hoy).
+function extraFechaManual() {
+  return manualOCFecha ? { _timestamp: fechaEmisionOC().getTime(), fechaManual: true } : {};
+}
+
+// YYYY-MM-DD de la carpeta de Drive (la fecha a mano viaja en la OC: el formulario ya se limpió).
+function driveFechaOC(ocData) {
+  if (!ocData._timestamp) return new Date().toISOString().slice(0, 10);
+  const f = new Date(ocData._timestamp);
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`;
+}
+
+function setupOCDateEdit() {
+  const display  = $('date-display');
+  const input    = $('oc-date-input');
+  const btnEdit  = $('btn-edit-oc-date');
+  const btnClear = $('btn-clear-oc-date');
+  let   editing  = false;
+
+  function startEdit() {
+    if (editing) return;
+    editing = true;
+    const f = fechaEmisionOC();
+    input.value = manualOCFecha ||
+      `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`;
+    display.classList.add('hidden');
+    input.classList.remove('hidden');
+    btnEdit.classList.add('hidden');
+    btnClear.classList.add('hidden');
+    input.focus();
+    try { input.showPicker?.(); } catch (_) {}
+  }
+
+  function terminar() {
+    editing = false;
+    input.classList.add('hidden');
+    display.classList.remove('hidden');
+    btnEdit.classList.remove('hidden');
+  }
+
+  function confirmEdit() {
+    if (!editing) return;
+    const val = input.value;   // '' si se borró
+    terminar();
+    const hoy = new Date();
+    const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+    manualOCFecha = (/^\d{4}-\d{2}-\d{2}$/.test(val) && val !== hoyISO) ? val : null;
+    refreshOCDateDisplay();
+  }
+
+  function cancelEdit() {
+    if (!editing) return;
+    terminar();
+    refreshOCDateDisplay();
+  }
+
+  btnEdit.addEventListener('click', startEdit);
+  btnClear.addEventListener('click', clearManualOCFecha);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter')  { e.preventDefault(); confirmEdit(); }
+    if (e.key === 'Escape') { cancelEdit(); }
+  });
+  input.addEventListener('blur', confirmEdit);
+}
+
 // ---- State ----
+let manualOCFecha    = null; // fecha de emisión elegida a mano ('YYYY-MM-DD'); null = hoy
 let items            = [];
 let ivaActive        = false;
 let ivaPct           = 21;
@@ -121,7 +209,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   restaurarOCLista();
 
   $('hdr-name').textContent = name;
-  $('date-display').textContent = formatDateDisplay(new Date());
+  refreshOCDateDisplay();
   refreshOCNumberDisplay();
 
   // Con algo cargado pide confirmación: borra también el borrador guardado.
@@ -207,6 +295,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupEquipoCombo();
   setupProveedorCombo();
   setupOCNumberEdit();
+  setupOCDateEdit();
   setupSegs();
   setupCondChips();
   setupOCAccordion();
@@ -2542,7 +2631,8 @@ function buildOCData(numero, firma = null) {
 
   return {
     nroOC:    numero,
-    fecha:    formatDateDisplay(new Date()),
+    fecha:    formatDateDisplay(fechaEmisionOC()),
+    ...extraFechaManual(),
     moneda:   monedaUSD ? 'USD' : 'ARS',
     ejecutor: sessionStorage.getItem('responsable_name'),
     // Debajo de la firma (o en «Autorizado por») va el nombre del Perfil; si firma otro desde Autorizaciones, se pisa.
@@ -2915,6 +3005,7 @@ async function handleGenerate() {
   // Todo esto antes de compartir: la casilla se abre encima de la confirmación, y
   // Android puede cerrar la app mientras se manda el PDF por WhatsApp.
   refreshOCNumberDisplay();
+  clearManualOCFecha();
   terminarBorrador();
   btn.disabled = false;
   btn.innerHTML = icSvg('print') + ' Generar PDF — Orden de Compra';
@@ -2926,7 +3017,7 @@ async function handleGenerate() {
   // Subir a Drive en background (espera historial para evitar race condition en PATCH)
   if (typeof uploadToDrive === 'function') {
     const driveObra  = (buscarObra($('obra').value)?.nombre || '').trim() || 'Sin obra';
-    const driveFecha = new Date().toISOString().slice(0, 10);
+    const driveFecha = driveFechaOC(ocData);
     const driveProv  = ocData.proveedor.nombre || 'Sin proveedor';
     histSaved.then(saved =>
       uploadToDrive(blob, fname, { obra: driveObra, fecha: driveFecha, proveedor: driveProv, nroOC: numero }, archivoFuente)
@@ -3303,7 +3394,7 @@ async function solicitarAutorizacion(autorizador, regla = null, repetida = null)
   }
 
   const driveObra  = (buscarObra($('obra').value)?.nombre || '').trim() || 'Sin obra';
-  const driveFecha = new Date().toISOString().slice(0, 10);
+  const driveFecha = driveFechaOC(ocData);
   const driveProv  = ocData.proveedor.nombre || 'Sin proveedor';
 
   // Subir el presupuesto a Drive (si hay) para que el autorizador lo revise.
@@ -3337,6 +3428,7 @@ async function solicitarAutorizacion(autorizador, regla = null, repetida = null)
   }
 
   refreshOCNumberDisplay();
+  clearManualOCFecha();
   terminarBorrador();
   btn.disabled = false;
   btn.innerHTML = icSvg('print') + ' Generar PDF — Orden de Compra';
@@ -3689,6 +3781,7 @@ function resetForm(silencioso = false) {
   recalcTotales();
   clearExtractStatus();
   borrarBorrador();
+  clearManualOCFecha();
   if (!silencioso) toast('Formulario limpiado.', 'info');
   aplicarObraRecordada();
 }

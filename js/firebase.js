@@ -104,7 +104,10 @@ window._fetchConTope = function (url, opts, ms = 20000) {
     const record = {
       nroOC:      ocData.nroOC,
       fecha:      ocData.fecha,
-      timestamp:  Date.now(),
+      // Con fecha de emisión elegida a mano, `timestamp` es esa fecha (Reportes cuenta
+      // la OC en su mes) y `creadaEn` cuándo se cargó de verdad.
+      timestamp:  ocData._timestamp || Date.now(),
+      ...(ocData._timestamp ? { fechaManual: true, creadaEn: Date.now() } : {}),
       responsable: {
         codigo: sessionStorage.getItem('responsable_code') || '',
         nombre: ocData.ejecutor || ''
