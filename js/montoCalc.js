@@ -1,6 +1,6 @@
 /* =====================================================
    Monto con cuentas — "=1500+230,50", "3*1200", "(10+5)/2".
-   Sin DOM ni eval: la usan caja.js y tests/montoCalc.test.js.
+   Sin DOM ni eval: la usan caja.js, las celdas de ítems de la OC (app.js) y tests/montoCalc.test.js.
    Cada número se lee con parseArgFloat (ocCalc.js, va antes):
    un punto solo es decimal, igual que la coma ("12.5" = 12,5);
    varios puntos son miles ("1.234.567").
@@ -12,7 +12,8 @@ const _pfMonto = typeof parseArgFloat === 'function'
   : require('./ocCalc.js').parseArgFloat;
 
 // Devuelve el número, o NaN si la cuenta está incompleta o mal escrita.
-function calcMonto(str) {
+// Redondea a 2 decimales (o a los que se pidan: la cantidad de la OC usa 4).
+function calcMonto(str, decimales = 2) {
   let s = String(str == null ? '' : str).trim().replace(/^=+/, '').replace(/\s+/g, '').replace(/\$/g, '');
   if (!s) return NaN;
   s = s.replace(/[x×X]/g, '*').replace(/[÷:]/g, '/').replace(/[−–]/g, '-');
@@ -57,7 +58,8 @@ function calcMonto(str) {
   };
   const v = expr();
   if (p !== toks.length || !isFinite(v)) return NaN;
-  return Math.round(v * 100) / 100;
+  const f = Math.pow(10, decimales);
+  return Math.round(v * f) / f;
 }
 
 // ¿Lo escrito es una cuenta (y no un número solo)?

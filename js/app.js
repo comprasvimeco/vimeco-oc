@@ -1880,22 +1880,26 @@ function renderTableMobile() {
     });
 
     qtyInput.addEventListener('input', e => {
-      items[idx].cantidad = parseArgFloat(e.target.value);
+      items[idx].cantidad = valorCelda(e.target.value, 'cantidad', items[idx].cantidad);
+      e.target.classList.remove('celda-cuenta-mal');
       updateCardTotal();
     });
     qtyInput.addEventListener('focus', onNumFocus);
     qtyInput.addEventListener('blur', e => {
       if (e.target.value.trim() === '') { items[idx].cantidad = 0; e.target.value = '0'; updateCardTotal(); }
+      else cerrarCuentaCelda(e.target, items[idx].cantidad);
     });
 
     priceInput.addEventListener('input', e => {
-      items[idx].precio_unitario = parseArgFloat(e.target.value);
+      items[idx].precio_unitario = valorCelda(e.target.value, 'precio_unitario', items[idx].precio_unitario);
+      e.target.classList.remove('celda-cuenta-mal');
       if (ivaActive) delete items[idx]._precio_original;
       updateCardTotal();
     });
     priceInput.addEventListener('focus', onNumFocus);
     priceInput.addEventListener('blur', e => {
       if (e.target.value.trim() === '') { items[idx].precio_unitario = 0; e.target.value = '0'; updateCardTotal(); }
+      else cerrarCuentaCelda(e.target, items[idx].precio_unitario);
     });
 
     card.querySelector('.btn-del').addEventListener('click', () => {
@@ -1906,13 +1910,32 @@ function renderTableMobile() {
   });
 }
 
+// Celdas de cantidad y precio con cuentas, como en Excel: "=173700/9", "3x1200", "(10+5)*2"
+// (js/montoCalc.js). Mientras la cuenta está a medio escribir queda el valor anterior; al salir
+// de la celda la cuenta se reemplaza por el resultado.
+const DEC_CELDA = { cantidad: 4, precio_unitario: 2 };
+function valorCelda(str, field, previo) {
+  if (!esCuentaMonto(str)) return parseArgFloat(str);
+  const n = calcMonto(str, DEC_CELDA[field] ?? 2);
+  return isNaN(n) ? (previo || 0) : n;
+}
+// Al salir: si había una cuenta, deja el resultado en la celda (o la marca si está mal).
+function cerrarCuentaCelda(input, valor) {
+  const cuenta = esCuentaMonto(input.value);
+  const mal = cuenta && isNaN(calcMonto(input.value));
+  input.classList.toggle('celda-cuenta-mal', mal);
+  input.title = mal ? 'La cuenta está incompleta' : '';
+  if (cuenta && !mal) input.value = fmtInput(valor);
+}
+
 function onItemInput(e) {
   const input = e.target;
   const tr    = input.closest('tr');
   const idx   = parseInt(tr.dataset.idx, 10);
   const field = input.dataset.field;
   if (field === 'cantidad' || field === 'precio_unitario') {
-    items[idx][field] = parseArgFloat(input.value);
+    items[idx][field] = valorCelda(input.value, field, items[idx][field]);
+    input.classList.remove('celda-cuenta-mal');
     if (ivaActive && field === 'precio_unitario') delete items[idx]._precio_original;
     const sub = OCCalc.totalItem(items[idx]);
     tr.querySelector('.col-subtotal').textContent = fmtMoneyDisplay(sub);
@@ -1934,9 +1957,9 @@ function onNumBlur(e) {
   if (!input.classList.contains('num-input')) return;
   const tr = input.closest('tr');
   if (!tr?.dataset?.idx) return;
-  if (input.value.trim() !== '') return;
   const idx   = parseInt(tr.dataset.idx, 10);
   const field = input.dataset.field;
+  if (input.value.trim() !== '') { cerrarCuentaCelda(input, items[idx][field]); return; }
   items[idx][field] = 0;
   input.value = '0';
   const sub = OCCalc.totalItem(items[idx]);

@@ -43,3 +43,9 @@ test('esCuentaMonto', () => {
   assert.equal(esCuentaMonto('1.500'), false);
   assert.equal(esCuentaMonto(''), false);
 });
+
+test('decimales a pedido (cantidad de la OC)', () => {
+  assert.equal(calcMonto('=10/3', 4), 3.3333);
+  assert.equal(calcMonto('=173700/9'), 19300);
+  assert.equal(calcMonto('=10/3'), 3.33);
+});

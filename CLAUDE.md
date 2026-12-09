@@ -142,5 +142,8 @@ y sin las de prueba (`esOCPrueba` en `driveBackup.js`); totales en pesos al ofic
 - **IVA incluido exacto**: `OCCalc.netosSinIVA` reparte el neto entre renglones (el total coincide con el presupuesto).
 - **Cotización del dólar en la OC**: `tcUSD`/`tcOrigen` (del presupuesto si la IA la lee, si no el oficial promedio,
   editable); va al PDF y a `/historial/{k}/cotizacion.usada`.
+- **Cuentas en las celdas de ítems** (Cantidad y Precio unit., tabla y tarjetas del teléfono): `=173700/9`, `3x1200`, como en Excel,
+  con `calcMonto` de `js/montoCalc.js` (cantidad a 4 decimales, precio a 2). Al salir de la celda queda el resultado; si la cuenta
+  está mal queda en rojo (`.celda-cuenta-mal`) y el ítem conserva el último valor válido.
 - Encabezados de la OC en un renglón; push: «Activadas» sólo con token registrado; Novedades con acciones en círculos
   en el teléfono; Facturas con el cuadradito verde/durazno según la factura.
