@@ -1,5 +1,5 @@
 // Versión reemplazada automáticamente por build.js en cada push (GitHub Actions)
-const CACHE_NAME = 'vimeco-oc-v1796831986766';
+const CACHE_NAME = 'vimeco-oc-v1796832699056';
 
 const BASE = '/vimeco-oc';
 
