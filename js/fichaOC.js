@@ -78,6 +78,8 @@ async function ocDataParaPdf(oc) {
       try { data._firma = await getFirma(oc.autorizacion.firmaCodigo); } catch (_) {}
     }
   }
+  // Sin autorizar: el PDF es sólo una vista previa y lo dice (ocGenerator).
+  if (['pendiente', 'rechazada', 'cancelada'].includes(oc.estado)) data._sinAutorizar = true;
   return data;
 }
 

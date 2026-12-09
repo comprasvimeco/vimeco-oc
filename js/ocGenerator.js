@@ -26,7 +26,8 @@ const C = {
   fondoLogo: [246, 246, 246],   // #F6F6F6
   borde:     [170, 170, 170],   // #AAAAAA
   blanco:    [255, 255, 255],
-  negro:     [20,  20,  20]
+  negro:     [20,  20,  20],
+  rojo:      [192, 32,  32]
 };
 
 // ─── Geometría de página A4 ──────────────────────────
@@ -175,7 +176,15 @@ function drawHeader(doc, data, y) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(...C.azul);
-  doc.text('ORDEN DE COMPRA', midC2, y + HDR_R1H / 2 + 2, { align: 'center' });
+  // Vista previa de una OC sin autorizar (pendiente, rechazada o cancelada): el
+  // título sube y debajo va la leyenda en rojo, para que el PDF descargado desde
+  // la ficha no circule como una orden válida.
+  doc.text('ORDEN DE COMPRA', midC2, y + HDR_R1H / 2 + (data._sinAutorizar ? -0.5 : 2), { align: 'center' });
+  if (data._sinAutorizar) {
+    doc.setFontSize(7.5);
+    doc.setTextColor(...C.rojo);
+    doc.text('NO VÁLIDA POR FALTA DE AUTORIZACIÓN', midC2, y + HDR_R1H / 2 + 6, { align: 'center' });
+  }
 
   // ── Col2: "FECHA:" bold + valor normal — centrado en sección inferior
   const r2Y = y + HDR_R1H + HDR_R2H / 2 + 2;
@@ -607,7 +616,12 @@ function drawFooter(doc, data, y) {
   doc.setFontSize(7.5);
   doc.setTextColor(...C.azul);
   doc.text('Autorizado por VIMECO S.A.:', xs[2] + 2.5, y + 6);
-  if (data._firma) {
+  if (data._sinAutorizar) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(...C.rojo);
+    doc.text('Pendiente de autorización', xs[2] + FTR_COLS[2] / 2, y + COL_H - 10, { align: 'center' });
+  } else if (data._firma) {
     try {
       const sigH  = COL_H - 24;                          // alto disponible: 14mm
       const sigW  = Math.min(sigH * (560 / 200), FTR_COLS[2] - 6); // mantiene ratio 2.8:1
