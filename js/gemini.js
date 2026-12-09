@@ -79,16 +79,41 @@ function marcarAgotado(modeloId) {
   } catch { /* sin localStorage la cascada sigue funcionando, sólo reintenta */ }
 }
 
-function geminiApiKey() {
+function claveGeminiValida(key) {
+  return !!key && key !== 'AQUI_VA_LA_KEY' && !key.includes('%%');
+}
+
+// Clave rescatada de un config.js recién bajado (ver geminiApiKey).
+let _geminiKeyRescatada = null;
+
+// La clave viene de js/config.js (build.js la inyecta en el deploy). Si en este
+// dispositivo quedó una copia vieja sin la clave, o config.js no llegó a cargar
+// (corte de red), se vuelve a pedir el archivo a la red salteando cachés y se
+// lee la clave del texto. Así un archivo trabado se arregla solo.
+async function geminiApiKey() {
   const key = typeof GEMINI_API_KEY !== 'undefined' ? GEMINI_API_KEY : null;
-  if (!key || key === 'AQUI_VA_LA_KEY' || key.includes('%%')) {
-    throw new Error('No hay API Key configurada. Editá js/config.js con tu clave de Gemini.');
+  if (claveGeminiValida(key)) return key;
+  if (_geminiKeyRescatada) return _geminiKeyRescatada;
+
+  let texto = null;
+  try {
+    const r = await fetch(`js/config.js?r=${Date.now()}`, { cache: 'no-store' });
+    if (r.ok) texto = await r.text();
+  } catch { /* sin red: se avisa abajo */ }
+
+  const m = texto && texto.match(/GEMINI_API_KEY\s*=\s*["']([^"']+)["']/);
+  if (m && claveGeminiValida(m[1])) {
+    _geminiKeyRescatada = m[1];
+    return m[1];
   }
-  return key;
+  if (texto === null || navigator.onLine === false) {
+    throw new Error('Sin conexión: no se pudo cargar la configuración de la IA. Probá de nuevo con señal.');
+  }
+  throw new Error('La IA no está configurada en esta versión de la app. Cerrá y volvé a abrir la app; si sigue, avisale al administrador.');
 }
 
 async function callGemini(cadena, body, opts = {}) {
-  const apiKey   = geminiApiKey();
+  const apiKey   = await geminiApiKey();
   const timeout  = opts.timeout || 60000;
   const agotados = agotadosHoy();
   const saltar   = m => agotados[m.id] || modelosSinNombre.has(m.id);
