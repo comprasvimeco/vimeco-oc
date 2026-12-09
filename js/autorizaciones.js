@@ -511,6 +511,7 @@ async function firmarOC(oc) {
   try {
     if (!(await siguePendiente(oc))) return;
     const ocData = ocDataFromRecord(oc);
+    delete ocData._noValida;      // éste es el PDF que vale: sin la leyenda
     ocData._firma    = myFirma;   // firma del autorizador
     ocData._firmante = miNombreOC();   // nombre del autorizador bajo la firma (el del Perfil)
     // ocData.ejecutor queda igual = creador de la OC

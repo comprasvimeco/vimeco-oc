@@ -28,13 +28,27 @@ function inicialesProv(nombre) {
   return ini.toUpperCase();
 }
 
+// Leyenda de una OC que no vale como orden: va bajo el título del PDF, en el
+// recuadro de la firma y como franja en la ficha en pantalla. null si vale
+// (emitida o autorizada). La vista previa de app.js arma la suya.
+const LEYENDA_SIN_AUTORIZAR = 'NO VÁLIDA POR FALTA DE AUTORIZACIÓN';
+function estadoNoValida(estado) {
+  if (estado === 'pendiente') return { titulo: LEYENDA_SIN_AUTORIZAR, pie: 'Pendiente de autorización' };
+  if (estado === 'rechazada') return { titulo: LEYENDA_SIN_AUTORIZAR, pie: 'Autorización rechazada' };
+  if (estado === 'cancelada') return { titulo: LEYENDA_SIN_AUTORIZAR, pie: 'Pedido cancelado' };
+  if (estado === 'anulada')   return { titulo: 'ANULADA — NO VÁLIDA', pie: 'Orden anulada' };
+  return null;
+}
+
 // Datos de la OC con la forma que usa el PDF. Los registros guardan el payload
 // completo (_payload); si faltara (registros viejos), se reconstruye desde los
 // campos sueltos.
 function ocDataFromRecord(oc) {
-  if (oc._payload) return { ...oc._payload };
+  const noValida = estadoNoValida(oc.estado);
+  if (oc._payload) return { ...oc._payload, _noValida: noValida };
   const prov = oc.proveedor || {};
   return {
+    _noValida: noValida,
     nroOC:    oc.nroOC,
     fecha:    oc.fecha,
     moneda:   oc.moneda || 'ARS',
@@ -78,8 +92,6 @@ async function ocDataParaPdf(oc) {
       try { data._firma = await getFirma(oc.autorizacion.firmaCodigo); } catch (_) {}
     }
   }
-  // Sin autorizar: el PDF es sólo una vista previa y lo dice (ocGenerator).
-  if (['pendiente', 'rechazada', 'cancelada'].includes(oc.estado)) data._sinAutorizar = true;
   return data;
 }
 
@@ -212,7 +224,9 @@ function pintarFichaOC(oc, chipsHtml, warnHtml) {
   document.getElementById('preview-chips').innerHTML = (chipsHtml || '')
     + (usd ? '<span class="foc-chip">En dólares</span>' : '');
   const body = document.getElementById('preview-body');
-  body.innerHTML = fichaOCHtml(oc, warnHtml);
+  body.innerHTML = (oc._noValida
+    ? `<div class="foc-noval">${icSvg('alert')}<span>${oc._noValida.titulo}</span></div>` : '')
+    + fichaOCHtml(oc, warnHtml);
   body.scrollTop = 0;
 }
 

@@ -3461,6 +3461,7 @@ async function handlePreview() {
   }
 
   const ocData = buildOCData(numero);
+  ocData._noValida = await leyendaVistaPrevia();
   let blob;
   try {
     blob = generateOCBlob(ocData);
@@ -3472,6 +3473,20 @@ async function handlePreview() {
 
   btn.disabled = false;
   openPreview(blob, ocData);
+}
+
+// La vista previa nunca es una OC válida: todavía no tiene número ni registro.
+// Si además quien la carga no puede emitirla por el monto, se dice el motivo.
+async function leyendaVistaPrevia() {
+  let soloPedir = false;
+  try {
+    const regla  = await reglaDeMonto(calcTotal());
+    const myCode = sessionStorage.getItem('responsable_code');
+    soloPedir = !!regla && !regla.autorizadores.some(u => u.codigo === myCode);
+  } catch (_) {}
+  return soloPedir
+    ? { titulo: LEYENDA_SIN_AUTORIZAR, pie: 'Requiere autorización' }
+    : { titulo: 'VISTA PREVIA — NO VÁLIDA', pie: 'Vista previa, sin emitir' };
 }
 
 // La vista previa es la misma ficha que muestra reportes (js/fichaOC.js),

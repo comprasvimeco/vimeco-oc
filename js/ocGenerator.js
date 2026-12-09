@@ -176,14 +176,15 @@ function drawHeader(doc, data, y) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(...C.azul);
-  // Vista previa de una OC sin autorizar (pendiente, rechazada o cancelada): el
-  // título sube y debajo va la leyenda en rojo, para que el PDF descargado desde
-  // la ficha no circule como una orden válida.
-  doc.text('ORDEN DE COMPRA', midC2, y + HDR_R1H / 2 + (data._sinAutorizar ? -0.5 : 2), { align: 'center' });
-  if (data._sinAutorizar) {
+  // OC que no vale (vista previa sin emitir, sin autorizar, anulada; ver
+  // estadoNoValida en fichaOC.js): el título sube y debajo va la leyenda en
+  // rojo, para que el PDF descargado no circule como una orden válida.
+  const noValida = data._noValida;
+  doc.text('ORDEN DE COMPRA', midC2, y + HDR_R1H / 2 + (noValida ? -0.5 : 2), { align: 'center' });
+  if (noValida) {
     doc.setFontSize(7.5);
     doc.setTextColor(...C.rojo);
-    doc.text('NO VÁLIDA POR FALTA DE AUTORIZACIÓN', midC2, y + HDR_R1H / 2 + 6, { align: 'center' });
+    doc.text(noValida.titulo, midC2, y + HDR_R1H / 2 + 6, { align: 'center' });
   }
 
   // ── Col2: "FECHA:" bold + valor normal — centrado en sección inferior
@@ -616,11 +617,11 @@ function drawFooter(doc, data, y) {
   doc.setFontSize(7.5);
   doc.setTextColor(...C.azul);
   doc.text('Autorizado por VIMECO S.A.:', xs[2] + 2.5, y + 6);
-  if (data._sinAutorizar) {
+  if (data._noValida) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
     doc.setTextColor(...C.rojo);
-    doc.text('Pendiente de autorización', xs[2] + FTR_COLS[2] / 2, y + COL_H - 10, { align: 'center' });
+    doc.text(data._noValida.pie, xs[2] + FTR_COLS[2] / 2, y + COL_H - 10, { align: 'center' });
   } else if (data._firma) {
     try {
       const sigH  = COL_H - 24;                          // alto disponible: 14mm

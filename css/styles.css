@@ -1443,6 +1443,9 @@ mark.hl { background: #ffe58a; color: inherit; border-radius: 3px; padding: 0 1p
 }
 
 /* Avisos de la vista previa. */
+.foc-noval { display: flex; align-items: center; gap: .45rem; background: #fdecec; border: 1px solid #f3c2c2; color: #b02020;
+  border-radius: var(--radius-lg); padding: .55rem .85rem; margin-bottom: .75rem; font-size: .74rem; font-weight: 800; letter-spacing: .06em; }
+.foc-noval .icon { width: 16px; height: 16px; flex-shrink: 0; }
 .foc-warn { background: #fff8ec; border: 1px solid #f0dca8; border-radius: var(--radius-lg); padding: .65rem .85rem; margin-bottom: .75rem; }
 .foc-warn-t { display: flex; align-items: center; gap: .4rem; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
   font-weight: 800; color: #8a5a00; margin-bottom: .3rem; }
