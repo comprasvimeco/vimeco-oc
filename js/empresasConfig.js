@@ -122,8 +122,8 @@ function renderFicha() {
 
   const der = `<div class="em-card"><div class="em-sec-h"><div><b>Logo</b><small>Arriba a la izquierda de la OC. Sin logo, va la razón social.</small></div></div>
       <label class="em-logo${logoNew !== undefined ? ' chg' : ''}" for="em-logo-file" title="Elegir imagen">${logo && logo.dataURL ? `<img src="${logo.dataURL}" alt="Logo">` : 'Tocá para elegir una imagen (PNG o JPG)'}</label>
-      <div class="em-logo-bar"><span class="s">Mejor PNG con fondo transparente y apaisado.</span>
-        ${propio ? `<button type="button" class="foc-btn foc-btn--clear" id="em-logo-quitar">${icSvg('trash')}${v ? 'Volver al de siempre' : 'Quitar'}</button>` : ''}</div></div>
+      <div class="em-logo-bar"><span class="s">Mejor PNG con fondo transparente y apaisado. Si trae fondo, se puede quitar acá.</span>
+        ${propio ? `<button type="button" class="foc-btn foc-btn--clear" id="em-logo-quitar">${icSvg('trash')}${v ? 'Volver al de siempre' : 'Quitar'}</button>` : ''}</div><div class="em-aviso hidden" id="em-logo-aviso" role="status"></div></div>
     <div class="em-card"><div class="em-sec-h"><div><b>Numeración</b></div></div>
       <div class="em-kv"><span>Próximo número</span><b id="em-prox">${esc(proximoNumero())}</b></div>
       <div class="em-acc"><button type="button" class="foc-btn foc-btn--edit" id="em-vista">${icSvg('eye')}Ver cómo sale la OC</button></div></div>
@@ -136,6 +136,7 @@ function renderFicha() {
   cont.innerHTML = `<div class="em-cols"><div>${izq}</div><div>${der}</div></div>`;
   pintarAyudas();
   pintarBarra();
+  revisarLogo();
 }
 
 // El logo de VIMECO de siempre (js/logoBase64.js), para «Volver al de siempre».
@@ -212,12 +213,156 @@ function leerLogo(file) {
         const ctx = c.getContext('2d');
         if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); }
         ctx.drawImage(img, 0, 0, w, h);
-        resolve({ dataURL: c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.9), w, h });
+        // Llega recortado al dibujo: el margen de sobra lo achica en la OC.
+        const r = recortarMargen(c);
+        resolve({ dataURL: r.toDataURL(png ? 'image/png' : 'image/jpeg', 0.9), w: r.width, h: r.height });
       };
       img.src = fr.result;
     };
     fr.readAsDataURL(file);
   });
+}
+
+// ---- Fondo y margen del logo (traído de Leva, js/empresa-config.js) ----
+// El logo va sobre el gris del encabezado de la OC: con fondo propio (un JPG, o
+// un PNG sin transparencia) queda un recuadro blanco encima. Se avisa y se
+// ofrece quitarlo; el margen de sobra se recorta para que el dibujo no quede chico.
+
+function cargarImagen(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('El archivo no es una imagen válida.'));
+    img.src = src;
+  });
+}
+
+// Color del borde de la imagen (píxeles RGBA `d`, de w×h): si casi todo es
+// opaco, el logo trae fondo y se devuelve su color promedio; si no, null.
+function colorDelBorde(d, w, h) {
+  let total = 0, opacos = 0, r = 0, gr = 0, b = 0;
+  const ver = (x, y) => {
+    const i = (y * w + x) * 4;
+    total++;
+    if (d[i + 3] >= 250) { opacos++; r += d[i]; gr += d[i + 1]; b += d[i + 2]; }
+  };
+  for (let x = 0; x < w; x++) { ver(x, 0); ver(x, h - 1); }
+  for (let y = 1; y < h - 1; y++) { ver(0, y); ver(w - 1, y); }
+  if (opacos / total < 0.85) return null;
+  return [r / opacos, gr / opacos, b / opacos];
+}
+
+function lienzo(img, w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(img, 0, 0, w, h);
+  return cv;
+}
+
+// null (transparente) o { rgb, claro }.
+async function analizarFondo(dataURL) {
+  const img = await cargarImagen(dataURL);
+  const esc = Math.min(1, 200 / img.naturalWidth);
+  const w = Math.max(1, Math.round(img.naturalWidth * esc));
+  const h = Math.max(1, Math.round(img.naturalHeight * esc));
+  const d = lienzo(img, w, h).getContext('2d').getImageData(0, 0, w, h).data;
+  const rgb = colorDelBorde(d, w, h);
+  if (!rgb) return null;
+  const luz = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  return { rgb, claro: luz > 225 };
+}
+
+// Recorta al dibujo, con un respiro del 3%. Devuelve otro canvas, o el mismo si casi no había margen.
+function recortarMargen(cv) {
+  const w = cv.width, h = cv.height;
+  const d = cv.getContext('2d').getImageData(0, 0, w, h).data;
+  const fondo = colorDelBorde(d, w, h);
+  const esDibujo = i => d[i + 3] > 24 &&
+    (!fondo || Math.hypot(d[i] - fondo[0], d[i + 1] - fondo[1], d[i + 2] - fondo[2]) > 40);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!esDibujo((y * w + x) * 4)) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) return cv;
+  const m = Math.round(Math.max(x1 - x0, y1 - y0) * 0.03);
+  x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m);
+  x1 = Math.min(w - 1, x1 + m); y1 = Math.min(h - 1, y1 + m);
+  const nw = x1 - x0 + 1, nh = y1 - y0 + 1;
+  if (nw >= w * 0.95 && nh >= h * 0.95) return cv;
+  const out = document.createElement('canvas');
+  out.width = nw; out.height = nh;
+  out.getContext('2d').drawImage(cv, x0, y0, nw, nh, 0, 0, nw, nh);
+  return out;
+}
+
+async function recortarLogo(logo) {
+  const img = await cargarImagen(logo.dataURL);
+  const cv = lienzo(img, img.naturalWidth, img.naturalHeight);
+  const out = recortarMargen(cv);
+  if (out === cv) return null;
+  return { dataURL: out.toDataURL('image/png'), w: out.width, h: out.height };
+}
+
+// Vuelve transparente el fondo que toca los bordes (relleno por inundación desde
+// el borde): no se come el blanco de adentro del dibujo (letras, íconos). Los
+// píxeles de transición quedan semitransparentes para no dejar un serrucho.
+async function quitarFondo(dataURL, rgb) {
+  const img = await cargarImagen(dataURL);
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const cv = lienzo(img, w, h);
+  const g = cv.getContext('2d');
+  const datos = g.getImageData(0, 0, w, h);
+  const d = datos.data;
+  const DURO = 24, SUAVE = 60;   // distancia de color: hasta DURO se borra; hasta SUAVE se atenúa
+  const dist = i => Math.hypot(d[i] - rgb[0], d[i + 1] - rgb[1], d[i + 2] - rgb[2]);
+  const visto = new Uint8Array(w * h);
+  const cola = new Int32Array(w * h);
+  let ini = 0, fin = 0;
+  const sembrar = p => { if (!visto[p] && dist(p * 4) <= SUAVE) { visto[p] = 1; cola[fin++] = p; } };
+  for (let x = 0; x < w; x++) { sembrar(x); sembrar((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { sembrar(y * w); sembrar(y * w + w - 1); }
+  while (ini < fin) {
+    const p = cola[ini++], i = p * 4, dd = dist(i);
+    d[i + 3] = dd <= DURO ? 0 : Math.round(d[i + 3] * (dd - DURO) / (SUAVE - DURO));
+    if (dd > DURO) continue;
+    const x = p % w, y = (p - x) / w;
+    if (x > 0) sembrar(p - 1);
+    if (x < w - 1) sembrar(p + 1);
+    if (y > 0) sembrar(p - w);
+    if (y < h - 1) sembrar(p + w);
+  }
+  g.putImageData(datos, 0, 0);
+  const out = recortarMargen(cv);
+  return { dataURL: out.toDataURL('image/png'), w: out.width, h: out.height };
+}
+
+// Revisa el logo que se ve en la ficha y, si hace falta, ofrece arreglarlo.
+let fondoLogo = null;
+let revisionN = 0;
+async function revisarLogo() {
+  const n = ++revisionN;
+  const aviso = $('em-logo-aviso');
+  if (!aviso) return;
+  aviso.classList.add('hidden');
+  fondoLogo = null;
+  const logo = logoMostrado();
+  if (!logo || !logo.dataURL || logo.dataURL === logoVimecoFijo()) return;
+  let fondo = null, recorte = null;
+  try { [fondo, recorte] = await Promise.all([analizarFondo(logo.dataURL), recortarLogo(logo)]); } catch (_) { return; }
+  if (n !== revisionN || (!fondo && !recorte)) return;
+  fondoLogo = fondo;
+  aviso.innerHTML = fondo
+    ? `${icSvg('alert')}<div><b>El logo tiene fondo ${fondo.claro ? 'blanco' : 'de color'}.</b> En la OC queda un recuadro sobre el gris del encabezado.
+        <div class="em-acc"><button type="button" class="foc-btn foc-btn--gen" id="em-logo-fondo">${icSvg('sparkles')}Quitar el fondo</button></div></div>`
+    : `${icSvg('alert')}<div><b>El logo tiene mucho margen alrededor.</b> En la OC se ve más chico de lo que podría.
+        <div class="em-acc"><button type="button" class="foc-btn foc-btn--gen" id="em-logo-margen">${icSvg('maximize')}Recortar el margen</button></div></div>`;
+  aviso.classList.remove('hidden');
 }
 
 // ---- Vista previa del PDF con lo que está en el formulario ----
@@ -333,6 +478,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!b) return;
     if (b.id === 'em-vista') vistaPrevia();
     if (b.id === 'em-logo-quitar') { logoNew = null; renderFicha(); }
+    if (b.id === 'em-logo-fondo' && fondoLogo) {
+      b.disabled = true;
+      try { logoNew = await quitarFondo(logoMostrado().dataURL, fondoLogo.rgb); renderFicha(); }
+      catch (err) { showToast('No se pudo quitar el fondo: ' + err.message, 'error'); b.disabled = false; }
+    }
+    if (b.id === 'em-logo-margen') {
+      const r = await recortarLogo(logoMostrado()).catch(() => null);
+      if (r) { logoNew = r; renderFicha(); }
+    }
     if (b.id === 'em-baja') { draft.inactiva = !draft.inactiva; renderFicha(); }
   });
   $('em-logo-file').addEventListener('change', async e => {
