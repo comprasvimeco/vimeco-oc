@@ -26,6 +26,7 @@ const EMPRESA_VIMECO = {
   prefijo:         '',
   cuit:            '30-50424533-7',
   ingBruto:        '904-230008-9',
+  ingBrutoReg:     'Conv. Mult.',
   inicioActividad: '01/04/96',
   dir1:            'Bv. Rivadavia N° 3450',
   dir2:            'B° Los Boulevares',
@@ -35,7 +36,9 @@ const EMPRESA_VIMECO = {
   iva:             'Responsable Inscripto'
 };
 // Los campos que salen en el PDF (y se copian en cada OC al emitirla).
-const EMPRESA_CAMPOS = ['nombre', 'cuit', 'ingBruto', 'inicioActividad', 'dir1', 'dir2', 'ciudad', 'telFax', 'email', 'iva'];
+// ingBrutoReg: cómo está inscripta en Ingresos Brutos, tal como va en el PDF («Ing. Brutos Conv. Mult.: …»
+// o «Ing. Brutos Córdoba: …»). Sin el campo (las guardadas antes), Convenio Multilateral.
+const EMPRESA_CAMPOS = ['nombre', 'cuit', 'ingBruto', 'ingBrutoReg', 'inicioActividad', 'dir1', 'dir2', 'ciudad', 'telFax', 'email', 'iva'];
 
 (function () {
   'use strict';

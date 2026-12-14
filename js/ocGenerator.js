@@ -219,7 +219,7 @@ function drawHeader(doc, data, y) {
   fy += 4.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text(`Ing. Brutos Conv. Mult.: ${E.ingBruto || '—'}`, midC3, fy, { align: 'center' });
+  doc.text(`Ing. Brutos ${E.ingBrutoReg || 'Conv. Mult.'}: ${E.ingBruto || '—'}`, midC3, fy, { align: 'center' });
   fy += 4;
   doc.text(`Inicio Actividad: ${E.inicioActividad || '—'}`, midC3, fy, { align: 'center' });
   fy += 4.5;

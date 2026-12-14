@@ -12,13 +12,15 @@ const $ = id => document.getElementById(id);
 const esc = s => escHtml(String(s ?? ''));
 const NUEVA = '__nueva';
 const IVA_OPCIONES = ['Responsable Inscripto', 'Exento', 'Monotributo'];
+// Régimen de Ingresos Brutos: [lo que va en el PDF, lo que se ve en el selector]
+const IIBB_OPCIONES = [['Conv. Mult.', 'Convenio Multilateral'], ['Córdoba', 'Local Córdoba']];
 
 // Los campos del formulario: [campo, etiqueta, placeholder, ancho completo]
 const FORM = [
   ['nombre',          'Razón social',                 'Ej: Consorcio de Cooperación … ', true],
   ['cuit',            'CUIT',                         '30-12345678-9'],
   ['inicioActividad', 'Inicio de actividad',          'dd/mm/aa'],
-  ['ingBruto',        'Ingresos Brutos (Conv. Mult.)','000-000000-0'],
+  ['ingBruto',        'N° de Ingresos Brutos',        '000-000000-0'],
   ['dir1',            'Calle y número',               'Calle y número', true],
   ['dir2',            'Barrio, piso o depto.',        'Opcional'],
   ['ciudad',          'Localidad y provincia',        '(5000) Córdoba - Argentina']
@@ -39,6 +41,7 @@ function estadoDe(e) {
   s.prefijo  = e ? String(e.prefijo || '') : '';
   s.inactiva = !!(e && e.inactiva);
   if (!e) s.iva = IVA_OPCIONES[0];
+  if (!s.ingBrutoReg) s.ingBrutoReg = IIBB_OPCIONES[0][0];
   return s;
 }
 function cambios() {
@@ -104,6 +107,10 @@ function renderFicha() {
       ${k === 'cuit' ? '<div class="em-help" id="h-cuit"></div>' : ''}</div>`;
   const ivaOps = [...new Set([...IVA_OPCIONES, draft.iva].filter(Boolean))]
     .map(o => `<option${o === draft.iva ? ' selected' : ''}>${esc(o)}</option>`).join('');
+  const iibbOps = (IIBB_OPCIONES.some(([o]) => o === draft.ingBrutoReg) ? IIBB_OPCIONES : [...IIBB_OPCIONES, [draft.ingBrutoReg, draft.ingBrutoReg]])
+    .map(([o, lb]) => `<option value="${esc(o)}"${o === draft.ingBrutoReg ? ' selected' : ''}>${esc(lb)}</option>`).join('');
+  const iibb = `<div class="em-fld"><label for="f-ingBrutoReg">Ingresos Brutos</label>
+        <select class="form-control${draft.ingBrutoReg !== orig.ingBrutoReg ? ' chg' : ''}" id="f-ingBrutoReg" data-k="ingBrutoReg">${iibbOps}</select></div>`;
   const logo = logoMostrado();
   const propio = logo && logo.dataURL !== logoVimecoFijo();
 
@@ -117,7 +124,7 @@ function renderFicha() {
       ${campo(FORM[1])}
       <div class="em-fld"><label for="f-iva">Condición frente al IVA</label>
         <select class="form-control${draft.iva !== orig.iva ? ' chg' : ''}" id="f-iva" data-k="iva">${ivaOps}</select></div>
-      ${FORM.slice(2).map(campo).join('')}
+      ${FORM.slice(2).map(f => (f[0] === 'ingBruto' ? iibb : '') + campo(f)).join('')}
     </div></div>`;
 
   const der = `<div class="em-card"><div class="em-sec-h"><div><b>Logo</b><small>Arriba a la izquierda de la OC. Sin logo, va la razón social.</small></div></div>
@@ -180,7 +187,7 @@ async function abrir(id) {
   const e = id === NUEVA ? null : empresasTodas().find(x => x.id === id);
   orig = estadoDe(e);
   // VIMECO: el formulario muestra lo guardado encima de lo de siempre; vacío = lo de siempre.
-  if (id === 'vimeco') EMPRESA_CAMPOS.forEach(k => { if (orig[k] === EMPRESA_VIMECO[k]) orig[k] = ''; });
+  if (id === 'vimeco') EMPRESA_CAMPOS.forEach(k => { if (k !== 'ingBrutoReg' && orig[k] === EMPRESA_VIMECO[k]) orig[k] = ''; });
   draft = { ...orig };
   logoNew = undefined;
   renderTabs();
