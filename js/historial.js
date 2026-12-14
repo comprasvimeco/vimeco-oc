@@ -139,6 +139,7 @@ function renderCards(ocs) {
         ${estadoHtml(oc)}
       </div>
       <div class="hc-prov">${esc(oc.proveedor?.nombre || '—')}</div>
+      ${oc.empresa ? `<div class="hc-emp">${icSvg('building')}${esc(oc.empresa.nombre)}</div>` : ''}
       <div class="hc-obra">${esc(oc.obra || '—')}</div>
       ${motivo ? `<div class="hc-motivo">Motivo: ${esc(motivo)}</div>` : ''}
       ${docsHtml(oc, reemplazaBadge(oc) + entregaBadge(oc))}

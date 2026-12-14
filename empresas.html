@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VIMECO S.A. — Empresas</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="icon" type="image/png" href="icono_app.png">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a3a5c">
+  <style>
+    .em-page { max-width: 980px; margin: 0 auto; padding: 1rem 1rem 6rem; }
+    .em-ttl-row { display: flex; align-items: center; gap: .45rem; margin: .3rem 0 .85rem; flex-wrap: wrap; }
+    .em-ttl { font-size: 1.45rem; font-weight: 700; color: var(--primary-dark); margin: 0 .2rem 0 0; }
+    .em-add { margin-left: auto; background: var(--primary); color: #fff; }
+
+    .em-tabs { display: flex; gap: .45rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .em-tab { display: inline-flex; align-items: center; gap: .55rem; font: inherit; font-size: .86rem; font-weight: 700; cursor: pointer;
+      padding: .4rem .85rem .4rem .45rem; border-radius: 999px; background: #fff; border: 1.5px solid var(--gray-200); color: var(--primary-dark); }
+    .em-tab .lg { width: 46px; height: 26px; border-radius: 999px; background: #f6f6f6; display: grid; place-items: center; overflow: hidden; flex: none; }
+    .em-tab .lg img { max-width: 40px; max-height: 20px; object-fit: contain; }
+    .em-tab .lg b { font-size: .7rem; color: var(--gray-600); }
+    .em-tab.on { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,87,167,.12); }
+    .em-tab.off { opacity: .55; }
+    .em-tab small { font-weight: 600; color: var(--gray-500); }
+
+    .em-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-items: start; }
+    @media (min-width: 860px) { .em-cols { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } }
+    .em-card { background: #fff; border-radius: 14px; box-shadow: 0 1px 2px rgba(26,58,92,.06), 0 6px 18px -10px rgba(26,58,92,.25); padding: .9rem 1rem; }
+    .em-card + .em-card { margin-top: .85rem; }
+    .em-sec-h { display: flex; align-items: center; gap: .6rem; margin-bottom: .8rem; }
+    .em-sec-h b { color: var(--primary-dark); font-size: .98rem; }
+    .em-sec-h small { display: block; color: var(--gray-500); font-size: .76rem; font-weight: 500; }
+    .em-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .65rem .8rem; }
+    .em-full { grid-column: 1 / -1; }
+    .em-fld > label, .em-fld > .lb { display: block; font-size: .72rem; font-weight: 700; color: var(--gray-500); margin-bottom: .25rem; }
+    .em-fld .form-control.chg { border-color: #e0a24a; box-shadow: 0 0 0 3px #e0a24a26; }
+    .em-help { font-size: .74rem; color: var(--gray-500); margin-top: .25rem; min-height: 1em; }
+    .em-help.ok { color: #1a7f3c; } .em-help.bad { color: #b02a2a; }
+    .em-pref { text-transform: uppercase; letter-spacing: .08em; font-weight: 700; max-width: 7rem; }
+
+    .em-logo { display: grid; place-items: center; height: 110px; border: 1.5px dashed var(--gray-300); border-radius: 12px; background: #f6f6f6;
+      cursor: pointer; color: var(--gray-500); font-size: .84rem; text-align: center; padding: .6rem; }
+    .em-logo img { max-width: 100%; max-height: 90px; object-fit: contain; }
+    .em-logo.chg { border-color: #e0a24a; }
+    .em-logo-bar { display: flex; align-items: center; gap: .5rem; margin-top: .55rem; flex-wrap: wrap; }
+    .em-logo-bar .s { font-size: .76rem; color: var(--gray-500); margin-right: auto; }
+
+    .em-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem .8rem; font-size: .86rem; }
+    .em-kv span { color: var(--gray-500); }
+    .em-kv b { color: var(--primary-dark); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .em-gente { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .55rem; }
+    .em-gente span { font-size: .76rem; font-weight: 700; padding: .18rem .55rem; border-radius: 999px; background: var(--gray-100); color: var(--gray-700); }
+    .em-nota { font-size: .8rem; color: var(--gray-600); line-height: 1.45; margin-top: .6rem; }
+    .em-nota a { color: var(--primary); font-weight: 700; }
+    .em-acc { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
+
+    .em-savebar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: #fff; border-top: 1px solid var(--gray-200);
+      padding: .55rem .8rem calc(.55rem + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: .5rem;
+      box-shadow: 0 -6px 18px -12px rgba(26,58,92,.35); }
+    .em-savebar.hidden { display: none; }
+    .em-savebar .s { flex: 1; font-size: .84rem; font-weight: 700; color: #8a4f0d; }
+    @media (min-width: 1000px) {
+      .em-savebar { left: auto; right: 1.4rem; bottom: 1.1rem; border: 1px solid var(--gray-200); border-radius: 999px; padding: .4rem .45rem .4rem 1rem; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="app-header">
+  <div class="header-brand">
+    <button type="button" class="hdr-back" id="btn-back" aria-label="Volver" title="Volver"><svg class="icon" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button>
+    <span class="header-home u-pointer" onclick="window.location.href='menu.html'" title="Inicio">
+      <img src="assets/logo_claro.png" id="header-logo" alt="VIMECO" class="header-logo"
+        onerror="this.style.display='none';document.getElementById('header-logo-fb').style.display='inline'">
+      <span id="header-logo-fb" class="header-logo-fallback" style="display:none">VIMECO S.A.</span>
+    </span>
+    <span class="header-title">Empresas</span>
+  </div>
+  <div class="header-user">
+    <div class="user-badge"><span id="hdr-name">—</span></div>
+  </div>
+</header>
+
+<main class="app-main">
+  <div class="em-page">
+    <div class="em-ttl-row">
+      <h1 class="em-ttl">Empresas</h1>
+      <button type="button" class="foc-btn em-add" id="btn-add"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Agregar empresa</button>
+    </div>
+    <div class="em-tabs" id="em-tabs"></div>
+    <div id="em-ficha"><div class="hist-loading">Cargando empresas…</div></div>
+  </div>
+</main>
+
+<div class="em-savebar hidden" id="em-savebar">
+  <span class="s" id="em-save-txt"></span>
+  <button type="button" class="foc-btn foc-btn--clear" id="em-undo">Deshacer</button>
+  <button type="button" class="foc-btn foc-btn--save" id="em-save">Guardar</button>
+</div>
+
+<input type="file" id="em-logo-file" accept="image/png,image/jpeg" class="hidden">
+<div class="toast-container" id="toast-container"></div>
+
+<script src="js/icons.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/config.js"></script>
+<script src="js/firebase.js"></script>
+<script src="js/jspdf.umd.min.js"></script>
+<script src="js/logoBase64.js"></script>
+<script src="js/empresas.js"></script>
+<script src="js/ocGenerator.js"></script>
+<script src="js/empresasConfig.js"></script>
+</body>
+</html>

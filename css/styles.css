@@ -1375,6 +1375,28 @@ mark.hl { background: #ffe58a; color: inherit; border-radius: 3px; padding: 0 1p
 .oc-hero-val { font-size: clamp(1.5rem, 5vw, 2.2rem); font-weight: 800; line-height: 1.05; margin: .15rem 0 .2rem;
   letter-spacing: -.02em; font-variant-numeric: tabular-nums; word-break: break-word; }
 .oc-hero-sub { font-size: .82rem; color: rgba(255,255,255,.78); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Empresa que emite (js/empresas.js): pastilla arriba del número y el diálogo para elegirla. */
+.oc-emp { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; margin-bottom: .55rem; padding: .28rem .7rem .28rem .75rem;
+  border-radius: 999px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.12); color: #fff; font: inherit; font-size: .8rem; cursor: pointer; }
+.oc-emp:hover { background: rgba(255,255,255,.2); }
+.oc-emp-lbl { font-size: .64rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: rgba(255,255,255,.72); }
+.oc-emp b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oc-emp .icon { width: 14px; height: 14px; flex: none; }
+.oc-emp.otra { background: #f3d98b; border-color: #f3d98b; color: #3b2a05; }
+.oc-emp.otra .oc-emp-lbl { color: #6b5212; }
+.emp-elegir { display: grid; gap: .55rem; width: 100%; margin-top: 1rem; }
+.emp-op { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: .8rem; align-items: center; width: 100%; text-align: left; font: inherit; color: inherit;
+  border: 1.5px solid var(--gray-200); background: var(--white); border-radius: 14px; padding: .65rem .75rem; cursor: pointer; }
+.emp-op:hover { border-color: #c9d3e1; background: #fafbfd; }
+.emp-op.sel { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,87,167,.12); }
+.emp-op-logo { height: 44px; display: grid; place-items: center; border-radius: 10px; background: #f6f6f6; overflow: hidden; }
+.emp-op-logo img { max-width: 88px; max-height: 38px; object-fit: contain; }
+.emp-op-logo span { font-weight: 800; color: var(--primary-dark); font-size: .95rem; }
+.emp-op b { display: block; color: var(--primary-dark); font-size: .95rem; }
+.emp-op small { display: block; color: var(--gray-500); font-size: .76rem; margin-top: .1rem; font-variant-numeric: tabular-nums; }
+/* Historial: la OC es de otra empresa. */
+.hc-emp { display: inline-flex; align-items: center; gap: .3rem; margin-top: .25rem; font-size: .72rem; font-weight: 700; padding: .12rem .5rem; border-radius: 999px; background: #fdf3d7; color: #6b5212; }
+.hc-emp .icon { width: 12px; height: 12px; }
 
 /* Encabezados de sección blancos, como las tarjetas de reportes. */
 .oc-section > .card-header { background: var(--white); border-bottom: 1px solid var(--gray-200); }

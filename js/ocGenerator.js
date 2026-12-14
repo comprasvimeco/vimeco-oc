@@ -2,20 +2,11 @@
    VIMECO S.A. — Generador de PDF Orden de Compra
    ===================================================== */
 
-/* global jspdf, LOGO_BASE64 */
+/* global jspdf, empresaDeOC, logoDeEmpresa */
 
-// ─── Datos fijos ──────────────────────────────────────
-const VIMECO = {
-  cuit:            '30-50424533-7',
-  ingBruto:        '904-230008-9',
-  inicioActividad: '01/04/96',
-  dir1:            'Bv. Rivadavia N° 3450',
-  dir2:            'B° Los Boulevares',
-  ciudad:          '(5147) Córdoba - Argentina',
-  telFax:          'Tel. / Fax (0351) 4759009',
-  email:           'matiaspes@vimeco.com.ar',
-  iva:             'Responsable Inscripto'
-};
+// Los datos de la empresa que emite (VIMECO u otra de Administración → Empresas)
+// vienen de js/empresas.js: la copia guardada en la OC (data.empresa) o, en las
+// OC de antes, los de VIMECO.
 
 // ─── Paleta [R,G,B] ──────────────────────────────────
 const C = {
@@ -131,8 +122,24 @@ function drawHeader(doc, data, y) {
   doc.rect(x2, y, HDR_COLS[2], HDR_R1H, 'S');
 
   // ── Logo col1 ────────────────────────────────────────
-  const logoSrc = typeof LOGO_BASE64 !== 'undefined' ? LOGO_BASE64 : null;
+  const E = empresaDeOC(data);
+  const logo = logoDeEmpresa(E.id);
+  const logoSrc = logo ? logo.dataURL : null;
   let logoH = 0;
+  if (!logoSrc) {
+    // Sin logo, la razón social ocupa su lugar.
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...C.azul);
+    // Se achica hasta entrar en tres renglones como mucho.
+    let fs = 11, lns;
+    for (;;) {
+      doc.setFontSize(fs);
+      lns = doc.splitTextToSize(E.nombre || '', HDR_COLS[0] - 8);
+      if (lns.length <= (fs > 9 ? 2 : 3) || fs <= 7.5) break;
+      fs -= 0.5;
+    }
+    doc.text(lns.slice(0, 3), x0 + 4, y + 4 + fs * 0.4, { lineHeightFactor: 1.1 });
+  }
   if (logoSrc) {
     try {
       const fmt  = logoSrc.startsWith('data:image/png') ? 'PNG' : 'JPEG';
@@ -140,14 +147,13 @@ function drawHeader(doc, data, y) {
       const maxW = HDR_COLS[0] - pad * 2;
       const maxH = HDR_R1H - 6;
 
-      // Logo real: 400×82 px → relación 82/400 ≈ 0.205. El fallback debe usar
-      // esa relación; con 0.30 el logo salía comprimido de los costados cuando
-      // __logoDims aún no estaba cargado.
+      // Sin medidas guardadas, la relación del logo de VIMECO (400×82 px): con
+      // otra, jsPDF lo estira a la caja y sale deformado.
       const LOGO_RATIO = 82 / 400;
       let lw = maxW, lh;
-      if (window.__logoDims && window.__logoDims.w) {
-        lh = lw * (window.__logoDims.h / window.__logoDims.w);
-        if (lh > maxH) { lh = maxH; lw = lh * (window.__logoDims.w / window.__logoDims.h); }
+      if (logo.w && logo.h) {
+        lh = lw * (logo.h / logo.w);
+        if (lh > maxH) { lh = maxH; lw = lh * (logo.w / logo.h); }
       } else {
         lh = lw * LOGO_RATIO;
         if (lh > maxH) { lh = maxH; lw = lh / LOGO_RATIO; }
@@ -167,8 +173,10 @@ function drawHeader(doc, data, y) {
   doc.setFontSize(7.5);
   doc.setTextColor(...C.negro);
   const addrBottom = y + totalH - 2.5;
-  [VIMECO.dir1, VIMECO.dir2, VIMECO.ciudad].forEach((ln, i) => {
-    doc.text(ln, x0 + 1.5, addrBottom - (2 - i) * 3.6);
+  // Los renglones vacíos no dejan hueco: lo que hay queda pegado abajo.
+  const dir = [E.dir1, E.dir2, E.ciudad].filter(Boolean);
+  dir.forEach((ln, i) => {
+    doc.text(ln, x0 + 1.5, addrBottom - (dir.length - 1 - i) * 3.6);
   });
 
   // ── Col2: "ORDEN DE COMPRA" — centrado en sección superior
@@ -207,17 +215,17 @@ function drawHeader(doc, data, y) {
   let fy = y + 5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text(`CUIT N°: ${VIMECO.cuit}`, midC3, fy, { align: 'center' });
+  doc.text(`CUIT N°: ${E.cuit || '—'}`, midC3, fy, { align: 'center' });
   fy += 4.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text(`Ing. Brutos Conv. Mult.: ${VIMECO.ingBruto}`, midC3, fy, { align: 'center' });
+  doc.text(`Ing. Brutos Conv. Mult.: ${E.ingBruto || '—'}`, midC3, fy, { align: 'center' });
   fy += 4;
-  doc.text(`Inicio Actividad: ${VIMECO.inicioActividad}`, midC3, fy, { align: 'center' });
+  doc.text(`Inicio Actividad: ${E.inicioActividad || '—'}`, midC3, fy, { align: 'center' });
   fy += 4.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.text(VIMECO.iva, midC3, fy, { align: 'center' });
+  doc.text(E.iva || '', midC3, fy, { align: 'center' });
 
   // ── Col3 fila2: N° OC — blanco sobre azul ────────────
   doc.setFont('helvetica', 'bold');
@@ -609,14 +617,21 @@ function drawFooter(doc, data, y) {
   doc.setTextColor(...C.negro);
   doc.text('Firma y Aclaración', xs[1] + FTR_COLS[1] / 2, y + COL_H - 3, { align: 'center' });
 
-  // Col 3 — Autorizado por VIMECO S.A.
+  // Col 3 — Autorizado por {empresa}
   // El nombre que se muestra es el de quien firma/autoriza (_firmante); si no se
   // especifica, cae al ejecutor (creador de la OC) para conservar el comportamiento previo.
   const firmante = data._firmante || data.ejecutor;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(...C.azul);
-  doc.text('Autorizado por VIMECO S.A.:', xs[2] + 2.5, y + 6);
+  // Una razón social larga (un consorcio) se achica hasta entrar; si ni así, va en dos renglones.
+  const autTxt = `Autorizado por ${empresaDeOC(data).nombre}:`;
+  const autW = FTR_COLS[2] - 4;
+  let autFs = 7.5;
+  while (autFs > 6 && doc.getTextWidth(autTxt) > autW) doc.setFontSize(autFs -= 0.25);
+  if (doc.getTextWidth(autTxt) > autW) doc.text(doc.splitTextToSize(autTxt, autW).slice(0, 2), xs[2] + 2.5, y + 4.6, { lineHeightFactor: 1.05 });
+  else doc.text(autTxt, xs[2] + 2.5, y + 6);
+  doc.setFontSize(7.5);
   if (data._noValida) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);

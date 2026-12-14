@@ -372,6 +372,11 @@
     <aside class="oc-side">
       <!-- Hero de la OC: número, fecha y total en vivo (mismo idioma que el hero de reportes) -->
       <div class="oc-banner oc-hero">
+        <!-- Empresa que emite: sólo para quien puede emitir para más de una (js/empresas.js) -->
+        <button type="button" class="oc-emp hidden" id="oc-empresa" title="Cambiar la empresa que emite">
+          <span class="oc-emp-lbl">Emite</span><b id="oc-empresa-nom"></b>
+          <svg class="icon" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
         <div class="oc-hero-top">
           <div class="oc-number-display">
             <span class="oc-number-label">Próxima OC</span>
@@ -421,6 +426,17 @@
   <button class="oc-dock-btn oc-dock-btn--go" id="oc-dock-generate"><svg class="icon" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg> Generar</button>
 </div>
 
+
+<!-- ===== MODAL: Empresa que emite la OC (sólo con más de una) ===== -->
+<div class="modal-overlay hidden" id="modal-empresa">
+  <div class="confirm-box confirm-box--info" role="dialog" aria-modal="true" aria-labelledby="empresa-title">
+    <span class="confirm-ic"><svg class="icon" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/></svg></span>
+    <div class="confirm-title" id="empresa-title">¿Para qué empresa es la OC?</div>
+    <p class="confirm-msg">Sale con su logo, CUIT y domicilio, y con su numeración.</p>
+    <div class="emp-elegir" id="empresa-opts"></div>
+    <button type="button" class="foc-btn foc-btn--clear confirm-cancel hidden" id="empresa-cancel">Cancelar</button>
+  </div>
+</div>
 
 <!-- ===== MODAL: Vista previa (ficha de la OC, como en reportes) ===== -->
 <div class="modal-overlay hidden" id="modal-preview">
@@ -531,6 +547,7 @@
 <script src="js/drive.js"></script>
 <script src="js/driveQueue.js"></script>
 <script src="js/gemini.js"></script>
+<script src="js/empresas.js"></script>
 <script src="js/ocGenerator.js"></script>
 <script src="js/fichaOC.js"></script>
 <script src="js/duplicados.js"></script>

@@ -3,18 +3,93 @@
    app.js
    =================================================== */
 
-// ---- OC Number (contador global en Firebase) ----
+// ---- OC Number ----
+// VIMECO: contador global en Firebase (/oc_counter) y `{código}-{8 dígitos}`.
+// Otra empresa (js/empresas.js): su propio contador y `{prefijo}{2 dígitos}-{6 dígitos}`.
 function getOCBranch()       { return sessionStorage.getItem('responsable_code') || '0001'; }
-function formatOCNumber(seq) { return `${getOCBranch()}-${String(seq).padStart(8, '0')}`; }
+const empresaConSerie = () => !!(empresaOC && empresaOC.prefijo);
+function formatOCNumber(seq) {
+  if (empresaConSerie()) return formatNroEmpresa(empresaOC, getOCBranch(), seq);
+  return `${getOCBranch()}-${String(seq).padStart(8, '0')}`;
+}
+const leerProximoNro = () => empresaConSerie() ? readNextEmpresaSeq(empresaOC.id) : readNextOCSeq();
+async function tomarNroOC() {
+  if (empresaConSerie()) return formatOCNumber(await claimNextEmpresaSeq(empresaOC.id));
+  if (typeof window.claimNextOCSeq !== 'function')
+    throw new Error('Firebase no cargó — recargá la página (F5).');
+  return formatOCNumber(await window.claimNextOCSeq());
+}
 
 async function refreshOCNumberDisplay() {
   if (manualOCNumber) return; // no sobreescribir si hay número manual
+  const emp = empresaOC;
   try {
-    const seq = await readNextOCSeq();
-    $('oc-number-display').textContent = formatOCNumber(seq);
+    const seq = await leerProximoNro();
+    if (emp === empresaOC) $('oc-number-display').textContent = formatOCNumber(seq);
   } catch {
     $('oc-number-display').textContent = '—';
   }
+}
+
+// ---- Empresa que emite (js/empresas.js) ----
+// Quien puede emitir para más de una elige antes de cargar la OC; arriba del
+// número queda la pastilla «Emite …» para cambiarla. Con una sola, ni se ve.
+let empresaOC      = null;   // la de esta OC; null hasta arrancar = VIMECO
+let misEmps        = [];     // las que puede elegir el usuario
+let _empresaPedida = null;   // id que trae el borrador o la OC usada como base
+
+function setEmpresaOC(e) {
+  const cambio = !empresaOC || empresaOC.id !== e.id;
+  empresaOC = e;
+  const b = $('oc-empresa');
+  b.classList.toggle('hidden', misEmps.length < 2);
+  b.classList.toggle('otra', e.id !== 'vimeco');
+  $('oc-empresa-nom').textContent = e.nombre;
+  if (cambio) { refreshOCNumberDisplay(); programarBorrador(); }
+}
+
+// Muestra las empresas para elegir. `obligatorio`: sin botón Cancelar.
+function elegirEmpresa({ obligatorio = false } = {}) {
+  return new Promise(resolve => {
+    const modal = $('modal-empresa');
+    const cont  = $('empresa-opts');
+    cont.innerHTML = misEmps.map(e => {
+      const logo = logoDeEmpresa(e.id);
+      const ini  = escHtml(String(e.prefijo || e.nombre || '?').slice(0, 3));
+      return `<button type="button" class="emp-op${empresaOC && empresaOC.id === e.id && !obligatorio ? ' sel' : ''}" data-emp="${escHtml(e.id)}">
+        <span class="emp-op-logo">${logo ? `<img src="${logo.dataURL}" alt="">` : `<span>${ini}</span>`}</span>
+        <span><b>${escHtml(e.nombre)}</b><small>CUIT ${escHtml(e.cuit || '—')}${e.prefijo ? ` · OC ${escHtml(e.prefijo)}…` : ''}</small></span></button>`;
+    }).join('');
+    const cancel = $('empresa-cancel');
+    cancel.classList.toggle('hidden', obligatorio);
+    const cerrar = e => {
+      modal.classList.add('hidden');
+      cont.onclick = null; cancel.onclick = null;
+      if (e) setEmpresaOC(e);
+      resolve(e || null);
+    };
+    cont.onclick = ev => {
+      const b = ev.target.closest('[data-emp]');
+      if (b) cerrar(misEmps.find(x => x.id === b.dataset.emp));
+    };
+    cancel.onclick = () => cerrar(null);
+    modal.classList.remove('hidden');
+  });
+}
+
+// Al arrancar (después del borrador): la del borrador o la de la OC base si el
+// usuario la tiene; si no, con más de una, se pregunta.
+async function arrancarEmpresa(code) {
+  setEmpresaOC(empresaPorId('vimeco'));
+  try { misEmps = await misEmpresas(code); } catch (_) { misEmps = [empresaPorId('vimeco')]; }
+  const pedida = _empresaPedida && misEmps.find(e => e.id === _empresaPedida);
+  if (pedida || misEmps.length < 2) { setEmpresaOC(pedida || misEmps[0]); return; }
+  setEmpresaOC(misEmps[0]);
+  // Con la confirmación de una OC recién generada en pantalla, se pregunta al
+  // tocar «Generar otra orden»; con el cartel de un archivo compartido, al cerrarlo.
+  if (_ocLista) return;
+  while (!$('modal-share-choice').classList.contains('hidden')) await new Promise(r => setTimeout(r, 300));
+  await elegirEmpresa({ obligatorio: true });
 }
 
 function clearManualOCNumber() {
@@ -304,7 +379,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderImpuestos();
   recalcTotales();
 
-  await loadLogo();
   loadProveedoresCache();
   retryDriveQueue().catch(() => {});
   window.addEventListener('online', () => retryDriveQueue().catch(() => {}));
@@ -314,7 +388,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   cargarNombreOC(code).catch(() => {});
 
   // Retoma la OC que quedó a medio cargar (o la base pedida desde el Historial).
-  arrancarBorrador(obrasListas);
+  // Después, la empresa que emite: la del borrador o la de la base, si no se pregunta.
+  $('oc-empresa').addEventListener('click', () => elegirEmpresa());
+  arrancarBorrador(obrasListas).finally(() => arrancarEmpresa(code));
 });
 
 // ---- IVA Toggle ----
@@ -650,18 +726,6 @@ function showShareChoiceModal(file, nombreBuscado = '') {
     $('modal-share-choice').classList.add('hidden');
     deleteSharedFile();
   };
-}
-
-// ---- Logo loader ----
-async function loadLogo() {
-  if (typeof LOGO_BASE64 === 'undefined' || !LOGO_BASE64) return;
-  window.__logoDataURL = LOGO_BASE64;
-  await new Promise(resolve => {
-    const img = new Image();
-    img.onload = () => { window.__logoDims = { w: img.naturalWidth, h: img.naturalHeight }; resolve(); };
-    img.onerror = resolve;
-    img.src = LOGO_BASE64;
-  });
 }
 
 // ---- Obra combo ----
@@ -2415,7 +2479,8 @@ function guardarBorrador() {
       ts: Date.now(), campos,
       rubro: selectedRubro, equipo: selectedEquipo, categoria: selectedCategoria,
       items, descuento, noGravado, impuestos, ivaActive, ivaPct, monedaUSD, tcUSD, tcOrigen,
-      provCuit: _loadedProvCuit, provSnapshot: _provSnapshot, provFicha, docRef, verifColapsado
+      provCuit: _loadedProvCuit, provSnapshot: _provSnapshot, provFicha, docRef, verifColapsado,
+      empresa: empresaOC ? empresaOC.id : null
     }));
   } catch (e) {
     console.warn('guardarBorrador:', e);
@@ -2492,6 +2557,7 @@ function resumenBorrador(b) {
 
 async function restaurarBorrador(b) {
   const c = b.campos || {};
+  if (b.empresa) _empresaPedida = b.empresa;
   BORRADOR_CAMPOS.forEach(id => { if (id !== 'obra' && c[id] != null) $(id).value = c[id]; });
   // La obra sólo si sigue en el padrón; si el borrador no tenía, queda la recordada.
   if (c.obra) setObraValue(c.obra);
@@ -2658,6 +2724,8 @@ function buildOCData(numero, firma = null) {
     ...extraFechaManual(),
     moneda:   monedaUSD ? 'USD' : 'ARS',
     ejecutor: sessionStorage.getItem('responsable_name'),
+    // Los datos impresos de la empresa que emite, tal como están hoy (js/empresas.js).
+    empresa:  copiaEmpresaOC(empresaOC || empresaPorId('vimeco')),
     // Debajo de la firma (o en «Autorizado por») va el nombre del Perfil; si firma otro desde Autorizaciones, se pisa.
     _firmante: nombreOCGuardado(sessionStorage.getItem('responsable_code')) || sessionStorage.getItem('responsable_name'),
     proveedor: {
@@ -2990,9 +3058,7 @@ async function handleGenerate() {
       $('oc-number-display').classList.remove('oc-number-manual');
       $('btn-clear-oc-number').classList.add('hidden');
     } else {
-      if (typeof window.claimNextOCSeq !== 'function')
-        throw new Error('Firebase no cargó — recargá la página (F5).');
-      numero = formatOCNumber(await window.claimNextOCSeq());
+      numero = await tomarNroOC();
     }
   } catch (err) {
     toast(`Error N° OC: ${err.message}`, 'error');
@@ -3288,6 +3354,8 @@ function setupOCLista() {
     cerrarOCLista();
     resetForm(true);
     window.scrollTo(0, 0);
+    // Otra orden: con más de una empresa, se vuelve a elegir para cuál.
+    if (misEmps.length > 1) elegirEmpresa({ obligatorio: true });
   });
   $('btn-lista-mismo').addEventListener('click', async () => {
     if (!await ocListaLibre()) return;
@@ -3329,7 +3397,7 @@ async function compartirPDFOC(blob, fname, numero) {
   if (puedeCompartirPDF(blob, fname)) {
     try {
       await navigator.share({
-        title: `OC ${numero} — VIMECO S.A.`,
+        title: `OC ${numero} — ${empresaOC ? empresaOC.nombre : 'VIMECO S.A.'}`,
         files: [new File([blob], fname, { type: 'application/pdf' })]
       });
       return;
@@ -3364,9 +3432,7 @@ async function solicitarAutorizacion(autorizador, regla = null, repetida = null)
       $('oc-number-display').classList.remove('oc-number-manual');
       $('btn-clear-oc-number').classList.add('hidden');
     } else {
-      if (typeof window.claimNextOCSeq !== 'function')
-        throw new Error('Firebase no cargó — recargá la página (F5).');
-      numero = formatOCNumber(await window.claimNextOCSeq());
+      numero = await tomarNroOC();
     }
   } catch (err) {
     toast(`Error N° OC: ${err.message}`, 'error');
@@ -3476,8 +3542,7 @@ async function handlePreview() {
     numero = manualOCNumber;
   } else {
     try {
-      const seq = await readNextOCSeq();
-      numero = formatOCNumber(seq);
+      numero = formatOCNumber(await leerProximoNro());
     } catch {
       numero = '????-????????';
     }
@@ -3590,6 +3655,8 @@ let _ocBase = null;
 
 function loadOCBase(oc) {
   _ocBase = oc;
+  // Se sigue con la empresa de la OC base (las de antes de las empresas, VIMECO).
+  _empresaPedida = oc.empresa?.id || oc._payload?.empresa?.id || 'vimeco';
   _cotizacion = null;
   const prov = oc.proveedor || {};
   $('proveedor').value                = prov.nombre          || '';

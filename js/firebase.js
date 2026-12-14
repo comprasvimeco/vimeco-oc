@@ -122,6 +122,8 @@ window._fetchConTope = function (url, opts, ms = 20000) {
         ref:         clean(prov.ref)
       },
       obra:           prov.ubicacion,
+      // Sólo las OC de otra empresa (js/empresas.js): las de VIMECO quedan como siempre.
+      ...(ocData.empresa && ocData.empresa.id !== 'vimeco' ? { empresa: { id: ocData.empresa.id, nombre: ocData.empresa.nombre } } : {}),
       rubro:          ocData.rubro  || null,
       equipo:         ocData.equipo || null,
       moneda:         ocData.moneda || 'ARS',

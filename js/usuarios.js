@@ -93,6 +93,25 @@ function fechaCorta(ts) {
   return d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: d.getFullYear() === hoy.getFullYear() ? undefined : 'numeric' });
 }
 
+// ---- Empresas (js/empresas.js) ----
+// Para cuáles emite OC: `empresas` = { vimeco: true, vc: true }. Sin el campo, sólo VIMECO.
+const hayOtrasEmpresas = () => empresasTodas().some(e => e.id !== 'vimeco' && !e.inactiva);
+function empresasMarcadas(u) {
+  return (u.empresas ? Object.keys(u.empresas).filter(k => u.empresas[k]) : ['vimeco']).sort();
+}
+function empresasHtml() {
+  if (!hayOtrasEmpresas()) return '';
+  const filas = empresasTodas().filter(e => !e.inactiva || draft.empresas.includes(e.id)).map(e => {
+    const on = draft.empresas.includes(e.id);
+    const ultima = on && draft.empresas.length === 1;
+    return `<label class="us-prow"><span class="us-dot t-gr">${icSvg('building')}</span>
+      <span class="tx"><b>${esc(e.nombre)}</b><small>${e.id === 'vimeco' ? 'Numeración de siempre' : `OC ${esc(e.prefijo)}…`}${ultima ? ' · tiene que quedar al menos una' : ''}</small></span>
+      <span class="us-sw"><input type="checkbox" data-empresa="${esc(e.id)}" ${on ? 'checked' : ''} ${ultima ? 'disabled' : ''} aria-label="${esc(e.nombre)}"><span></span></span></label>`;
+  }).join('');
+  return `<div class="us-card"><div class="us-sec-h"><span class="us-sq t-gr">${icSvg('building')}</span><b>Emite OC para</b></div>${filas}
+    <div class="us-hint">Con más de una, elige para cuál antes de cargar cada OC.</div></div>`;
+}
+
 // ---- Lista ----
 function pillsHtml(u) {
   const pm = (t, icon, txt) => `<span class="us-pm t-${t}">${icSvg(icon)}${txt}</span>`;
@@ -199,6 +218,7 @@ function renderTodo() {
 function estadoDe(u) {
   const s = { nombre: u.nombre, autorizaDesde: u.autorizaDesde > 0 ? u.autorizaDesde : null, obras: obrasDe(u.codigo).map(o => o.key).sort() };
   CAMPOS.forEach(k => { s[k] = permValor(u, k); });
+  s.empresas = empresasMarcadas(u);
   return s;
 }
 function cambios() {
@@ -209,6 +229,7 @@ function cambios() {
   if ((draft.autorizaDesde || null) !== (orig.autorizaDesde || null)) out.push('autorizaDesde');
   const a = new Set(orig.obras), b = new Set(draft.obras);
   if (a.size !== b.size || [...a].some(k => !b.has(k))) out.push('obras');
+  if (orig.empresas.join() !== draft.empresas.join()) out.push('empresas');
   return out;
 }
 const hayCambios = () => cambios().length > 0;
@@ -307,7 +328,7 @@ function renderFicha() {
       <div><span class="us-pm t-adm">${icSvg('settings')}Admin (super)</span><span class="us-pm t-caj">${icSvg('calc')}Caja (todas)</span></div></div>`;
     der = cuentaHtml(u);
   } else {
-    izq = `<div class="us-card"><div class="us-sec-h"><b>Compras y obras</b></div>${prowHtml('jefeObra')}${obrasHtml(u)}${prowHtml('personal', ' sub')}</div>
+    izq = `<div class="us-card"><div class="us-sec-h"><b>Compras y obras</b></div>${prowHtml('jefeObra')}${obrasHtml(u)}${prowHtml('personal', ' sub')}</div>${empresasHtml()}
       <div class="us-card"><div class="us-sec-h"><b>Módulos</b></div>${prowHtml('caja')}${prowHtml('reportes')}${prowHtml('novedades')}${prowHtml('jefeTaller')}${prowHtml('archivo')}${prowHtml('cotizaciones')}</div>`;
     der = autorizaHtml(u) +
       `<div class="us-card"><div class="us-sec-h"><span class="us-sq t-adm">${icSvg('settings')}</span><b>Administración</b></div>${prowHtml('admin')}</div>` +
@@ -369,6 +390,9 @@ async function guardarFicha() {
     // Personal cuelga de Jefe de Obra.
     if (ch.has('jefeObra') || ch.has('personal')) fields.personal = draft.jefeObra && draft.personal;
     if (ch.has('autorizaDesde')) fields.autorizaDesde = draft.autorizaDesde || null;
+    // Sólo VIMECO es lo de siempre: se borra el campo.
+    if (ch.has('empresas')) fields.empresas = draft.empresas.join() === 'vimeco' ? null
+      : Object.fromEntries(draft.empresas.map(k => [k, true]));
   }
   const btn = $('us-save');
   btn.disabled = true;
@@ -396,6 +420,12 @@ async function guardarFicha() {
 // ---- Eventos de la ficha ----
 function onFichaChange(e) {
   const t = e.target;
+  if (t.dataset.empresa) {
+    const id = t.dataset.empresa;
+    draft.empresas = (t.checked ? [...draft.empresas, id] : draft.empresas.filter(k => k !== id)).sort();
+    renderFicha();
+    return;
+  }
   if (t.dataset.perm) {
     draft[t.dataset.perm] = t.checked;
     if (t.dataset.perm === 'jefeObra' && !t.checked) draft.personal = false;
@@ -565,7 +595,7 @@ async function saveUser() {
 // estaba editando (resetear clave o desactivar no tocan el borrador).
 async function cargar(abrir, { conservar = false } = {}) {
   try {
-    const [us, obras] = await Promise.all([getAllUsuarios(), getAllObras().catch(() => allObras)]);
+    const [us, obras] = await Promise.all([getAllUsuarios(), getAllObras().catch(() => allObras), cargarEmpresas()]);
     allUsuarios = us;
     allObras = obras;
   } catch (_) {

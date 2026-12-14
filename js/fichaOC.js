@@ -221,7 +221,9 @@ function pintarFichaOC(oc, chipsHtml, warnHtml) {
   const usd = oc.moneda === 'USD';
   document.getElementById('preview-title').textContent = oc.nroOC || '—';
   document.getElementById('preview-total').textContent = (usd ? 'US$ ' : '$ ') + _fNum(oc._total);
-  document.getElementById('preview-chips').innerHTML = (chipsHtml || '')
+  // OC de otra empresa (js/empresas.js): se dice cuál.
+  const emp = oc.empresa && oc.empresa.id !== 'vimeco' ? `<span class="foc-chip">${_fEsc(oc.empresa.nombre)}</span>` : '';
+  document.getElementById('preview-chips').innerHTML = emp + (chipsHtml || '')
     + (usd ? '<span class="foc-chip">En dólares</span>' : '');
   const body = document.getElementById('preview-body');
   body.innerHTML = (oc._noValida

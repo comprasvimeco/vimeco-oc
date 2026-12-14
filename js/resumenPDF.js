@@ -10,7 +10,7 @@
    desde reportes.js (ver el contrato en generateResumenBlob).
    ===================================================== */
 
-/* global jspdf, LOGO_BASE64, C, VIMECO */
+/* global jspdf, LOGO_BASE64, C, EMPRESA_VIMECO */
 
 // ─── Paleta / datos fijos ────────────────────────────
 // Se toman de ocGenerator.js si está cargado (misma identidad que la OC);
@@ -20,7 +20,7 @@ const RC = (typeof C !== 'undefined') ? C : {
   azul: [43, 57, 70], azulMed: [61, 81, 102], amarillo: [225, 174, 58],
   gris: [242, 242, 242], borde: [170, 170, 170], blanco: [255, 255, 255], negro: [20, 20, 20]
 };
-const RV = (typeof VIMECO !== 'undefined') ? VIMECO : { cuit: '30-50424533-7' };
+const RV = (typeof EMPRESA_VIMECO !== 'undefined') ? EMPRESA_VIMECO : { cuit: '30-50424533-7' };
 
 // ─── Geometría A4 apaisado ───────────────────────────
 const RP = {

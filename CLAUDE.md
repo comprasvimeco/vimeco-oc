@@ -30,6 +30,21 @@ PWA estática (HTML/CSS/JS). Deploy en GitHub Pages vía GitHub Actions (`deploy
   (`perfil.html` no está en la lista: el sitio publicado lleva su número, pero en el repo queda uno atrás)
 - Versión sincronizada: todas esas páginas tienen siempre el mismo número. `app.html` no muestra versión
 
+## Empresas que emiten OC
+
+VIMECO y otras (un consorcio de cooperación): `empresas.html` + `js/empresasConfig.js` (Administración, sólo 0000) y
+`js/empresas.js` (lectura con caché en localStorage, número, contador). Todo bajo **un** nodo `/empresas` (necesita su regla
+en la consola de Firebase): `datos/{id}` (razón social, CUIT, IIBB, domicilio, `prefijo`, `inactiva`), `logos/{id}`
+(`{dataURL,w,h}`) y `contador/{id}`. VIMECO (`vimeco`) existe siempre con `EMPRESA_VIMECO` (antes fijo en ocGenerator);
+lo guardado en `datos/vimeco` lo pisa campo por campo.
+- Numeración: VIMECO sigue con `{código}-{8 dígitos}` y `/oc_counter`; las otras, `{prefijo}{2 últimos dígitos del código}-{6}`
+  (VC01-000001) con su contador.
+- Quién emite para cuál: `/usuarios/{c}/empresas` `{vimeco:true, vc:true}` (sin el campo, sólo VIMECO; 0000, todas), en la ficha de Usuarios.
+  Con más de una, la OC pregunta antes de cargar (y en «Generar otra orden»); la pastilla «Emite …» del hero la cambia.
+  El borrador y «Usar como base» conservan la empresa.
+- La OC guarda la copia impresa en `_payload.empresa` (el PDF se regenera igual aunque cambien los datos) y, si no es
+  VIMECO, `empresa {id,nombre}` en `/historial` (marca en Historial y en la ficha). Obras, carpetas de Drive, firmantes y Reportes son comunes.
+
 ## Drive — estructura de carpetas
 
 `COMPRAS`, `CAJAS`, `PERSONAL` y `EQUIPOS` son carpetas hermanas (mismo nivel).
