@@ -1,20 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { granoPara, preciosArticulos, frasePrecio } = require('../js/reportesPrecios.js');
+const { preciosArticulos, frasePrecio } = require('../js/reportesPrecios.js');
 
 const normTxt = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const deps = { norm: s => normTxt(s).trim(), normTxt, prov: oc => oc.proveedor?.nombre || '—' };
 const oc = (prov, t, items, moneda) => ({ proveedor: { nombre: prov }, timestamp: t, moneda, obra: 'Norte',
   items: items.map(([desc, unitario, unidad]) => ({ desc, unitario: String(unitario), cant: '1', unidad })) });
-
-test('granoPara: el corte se acomoda a los días que hay', () => {
-  assert.strictEqual(granoPara(12), 'dia');
-  assert.strictEqual(granoPara(21), 'dia');
-  assert.strictEqual(granoPara(31), 'semana');
-  assert.strictEqual(granoPara(91), 'semana');
-  assert.strictEqual(granoPara(182), 'quincena');
-  assert.strictEqual(granoPara(304), 'mes');
-});
 
 test('preciosArticulos: compara entre proveedores y en el tiempo', () => {
   const [a] = preciosArticulos([

@@ -292,23 +292,27 @@ function _vimecoSesion() {
   try { return JSON.parse(localStorage.getItem('vimeco_session')) || null; } catch (_) { return null; }
 }
 
-// Flecha de la cabecera (traída de Leva): vuelve a la pantalla de la que viniste (si fue de
-// la app y no el ingreso); si abriste ésta directo, sube a su pantalla madre.
+// Flecha de la cabecera (traída de Leva): sube siempre a la pantalla madre, venga de donde
+// venga (volver a la última abierta armaba un bucle entre dos pantallas). Si la madre ya está
+// más atrás en el historial se vuelve a ella; si no, reemplaza a ésta: así el atrás del
+// teléfono tampoco rebota.
 // Dos toques seguidos: al menú. Si el primero cambia de página, espera un momento (si no,
 // el segundo cae en la página que está cargando y se pierde); si ya va al menú, sale de una.
 const _DOBLE_FLECHA = 320;
 let _flechaTs = 0, _flechaPend = null;
 window.vimecoVolver = function (padre) {
-  let destino = padre, ir = () => { location.href = padre; };
-  try {
-    const r = document.referrer && new URL(document.referrer);
-    const de = r && r.origin === location.origin ? r.pathname.split('/').pop() : '';
-    const aqui = location.pathname.split('/').pop();
-    if (history.length > 1 && /.html$/.test(de) && de !== 'index.html' && de !== aqui) { destino = de; ir = () => history.back(); }
-  } catch (_) {}
-  if (destino === 'menu.html') ir();
-  else _flechaPend = setTimeout(ir, _DOBLE_FLECHA);
+  if (padre === 'menu.html') _subirA(padre);
+  else _flechaPend = setTimeout(() => _subirA(padre), _DOBLE_FLECHA);
 };
+function _subirA(padre) {
+  try {
+    const url = new URL(padre, location.href), n = window.navigation;
+    const i = n.currentEntry.index;
+    const antes = n.entries().slice(0, i).reverse().find(e => new URL(e.url).pathname === url.pathname);
+    if (antes) { history.go(antes.index - i); return; }
+  } catch (_) {}   // navegador sin Navigation API
+  location.replace(padre);
+}
 // En captura, para ganarle al handler de cada pantalla. Con cambios sin guardar
 // (vimecoCambiosSinGuardar) sigue como un toque común, que es el que pregunta.
 document.addEventListener('click', e => {
@@ -318,7 +322,7 @@ document.addEventListener('click', e => {
   if (!doble || (window.vimecoCambiosSinGuardar && window.vimecoCambiosSinGuardar())) return;
   e.stopImmediatePropagation();
   clearTimeout(_flechaPend);
-  location.href = 'menu.html';
+  _subirA('menu.html');
 }, true);
 
 // Cierra la sesión de este dispositivo del todo: la guardada, las copias viejas

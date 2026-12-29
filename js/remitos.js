@@ -19,6 +19,8 @@ let viewerIsAdmin = false;
 let viewerObras   = null;    // obras a cargo si es Jefe de Obra (ver alcanceOC)
 let filtroOC      = 'pendientes';   // pendientes | entregadas | todas | remitos
 let modalOC       = null; // OC abierta en el formulario de carga
+let modalEdit     = null; // remito que se está corrigiendo (null = se carga uno nuevo)
+let modalInicial  = '';   // cómo estaba el formulario al abrir la corrección, para saber si hubo cambios
 let modalFile     = null; // foto elegida para el remito en curso (la que se sube)
 let modalRawFile  = null; // la misma foto sin escanear, para volver a pasarla por el escáner
 let modalPrevUrl  = null; // objectURL del preview, a revocar al cambiarla
@@ -80,8 +82,10 @@ async function refrescarCola() {
 // `conCola` suma los remitos que esperan señal en este navegador: para la
 // pantalla y el formulario cuentan (si no, lo ya cargado figura como pendiente
 // e invita a cargarlo otra vez), pero no para lo que se escribe en la OC.
-function entregasDeOC(oc, conCola) {
-  const rems = allRemitos.filter(r => r.nroOC === oc.nroOC);
+// `sinKey` deja afuera un remito: al corregirlo, lo pendiente es lo que falta
+// sin contar lo que él mismo había declarado.
+function entregasDeOC(oc, conCola, sinKey) {
+  const rems = allRemitos.filter(r => r.nroOC === oc.nroOC && (!sinKey || r.key !== sinKey));
   if (conCola) colaSinGuardar().forEach(p => { if (p.record.nroOC === oc.nroOC) rems.push(p.record); });
   return calcEntrega(oc, rems);
 }
@@ -143,20 +147,22 @@ function filaOC(oc, e, terms) {
   const rems  = remitosDeOC(oc.nroOC);
   const cola  = colaDeOC(oc.nroOC).length > 0;
   const n     = (oc.items || []).length;
+  const abierta = abiertas.has(oc.nroOC);
   const icono = e.estado === 'completa' ? icSvg('checkSm') : icSvg(cola ? 'wifi0' : 'truck');
   return `<div class="rv-row${recientes.has(oc.nroOC) ? ' rv-row--ok' : ''}" data-nro="${escHtml(oc.nroOC)}">
     <span class="rv-sq rv-sq--${cola ? 'cola' : e.estado}" title="${ESTADO_TXT[e.estado]}">${icono}</span>
     <div style="min-width:0">
       <div class="rv-prov">${hl(oc.proveedor?.nombre || '—')}</div>
       <div class="rv-sub">${hl(oc.nroOC)} · <span class="rv-desk">${escHtml(oc.fecha || '')}</span><span class="rv-ph">${hl(oc.obra || '—')}</span></div>
+      ${rems.length ? `<div class="rv-sub rv-ph">${plural(rems.length, 'remito', 'remitos')}</div>` : ''}
       ${barraAvance(e, 'rv-ph')}
     </div>
     <div class="rv-mid"><div>${hl(oc.obra || '—')}</div><small>${n ? `${renglonesCompletos(e)} de ${plural(n, 'renglón completo', 'renglones completos')}` : 'Sin ítems cargados'}</small></div>
     <div class="rv-est">${pillEstado(e)}${rems.length
-      ? `<button type="button" class="rv-pill" data-doc="rem" aria-expanded="false" title="${rems.length > 1 ? 'Ver los remitos' : 'Ver el remito'}">${icSvg('file')}${plural(rems.length, 'remito', 'remitos')}</button>` : ''}</div>
-    <div class="rv-acts">${accionesOC(oc)}</div>
+      ? `<button type="button" class="rv-pill" title="Ver qué llegó con cada remito">${icSvg('file')}${plural(rems.length, 'remito', 'remitos')}</button>` : ''}</div>
+    <div class="rv-acts">${accionesOC(oc)}<button type="button" class="rv-chev" aria-expanded="${abierta}" aria-label="${abierta ? 'Ocultar' : 'Ver'} los remitos de esta OC">${icSvg('chevR')}</button></div>
     ${hitsHtml(oc, itemsCoincidentes(oc, terms), escHtml, terms).replace('class="rem-hits"', 'class="rem-hits rv-hits"')}
-    ${docsListasHtml([], rems)}
+    ${abierta ? entregasHtml(oc, e) : ''}
   </div>`;
 }
 
@@ -189,7 +195,16 @@ function renderOCList() {
 
   box.querySelectorAll('.rv-row').forEach(row => {
     const oc = allOCs.find(o => o.nroOC === row.dataset.nro);
-    if (oc) bindDocsOC(row, oc, [], remitosDeOC(oc.nroOC));
+    if (oc) row.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-ent]');
+      const mas = ev.target.closest('.ent-mas');
+      if (mas) {
+        const plegado = mas.previousElementSibling.classList.toggle('hidden');
+        mas.setAttribute('aria-expanded', String(!plegado));
+        mas.textContent = plegado ? verMas(Number(mas.dataset.n)) : 'Ver menos';
+      } else if (b) accionEntrega(b.dataset.ent, b.dataset.key);
+      else if (!ev.target.closest('.ent, .btn-cargar-remito')) alternarEntregas(oc.nroOC);
+    });
   });
   box.querySelectorAll('.btn-cargar-remito').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -235,7 +250,7 @@ function filaRemito(r, terms) {
     ? `<span class="rv-pill rv-pill--cola">${icSvg('wifi0')}Esperando señal</span>`
     : `<span class="rv-pill rv-pill--${r.entrega === 'total' ? 'completa' : 'parcial'}">${r.entrega === 'total' ? 'Completó la OC' : 'Entrega parcial'}</span>`;
   const quien = r.recibidoPor?.nombre && r.recibidoPor.codigo !== viewerCode ? ` · recibió ${hl(r.recibidoPor.nombre)}` : '';
-  return `<div class="rv-row">
+  return `<div class="rv-row rv-row--rem"${r.key ? ` data-key="${escHtml(r.key)}"` : ''}>
     <span class="rv-sq rv-sq--${r._cola ? 'cola' : 'rem'}">${icSvg(r._cola ? 'wifi0' : 'file')}</span>
     <div style="min-width:0">
       <div class="rv-prov">Remito ${hl(r.nro || '—')}</div>
@@ -245,10 +260,17 @@ function filaRemito(r, terms) {
     <div class="rv-mid"><div>OC ${hl(r.nroOC || '—')}</div><small>${hl(r.obra || 'Sin obra')}${quien}</small></div>
     <div class="rv-est">${estado}<span class="rv-n-items">${plural(n, 'ítem', 'ítems')}</span></div>
     <div class="rv-acts">
+      ${puedeEditar(r) ? `<button type="button" class="foc-btn foc-btn--edit rv-ib btn-editar-remito" data-key="${escHtml(r.key)}" title="Corregir el remito" aria-label="Corregir el remito">${icSvg('edit')}</button>` : ''}
       ${r.key ? `<button type="button" class="foc-btn foc-btn--clear rv-ib btn-ver-remito" data-key="${escHtml(r.key)}" title="Ver el remito" aria-label="Ver el remito">${icSvg('eye')}</button>` : ''}
       ${r.drive?.url ? `<a class="foc-btn foc-btn--drive rv-ib rv-desk" href="${escHtml(r.drive.url)}" target="_blank" rel="noopener" title="Abrir la carpeta en Drive" aria-label="Abrir la carpeta en Drive">${icSvg('drive')}</a>` : ''}
     </div>
   </div>`;
+}
+
+function mesDeRemito(r) {
+  if (!r.timestamp) return 'Sin fecha de carga';
+  const t = new Date(r.timestamp).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+  return 'Cargados en ' + t;
 }
 
 function renderRemitosList() {
@@ -263,7 +285,17 @@ function renderRemitosList() {
     return;
   }
 
-  box.innerHTML = `<div class="rv-panel">${pager.take('remlist', list).map(r => filaRemito(r, terms)).join('')}</div>`;
+  // Agrupados por el mes en que se cargaron (el orden de la lista).
+  let mes = '';
+  box.innerHTML = `<div class="rv-panel">${pager.take('remlist', list).map(r => {
+    const m = mesDeRemito(r), corte = m !== mes ? `<div class="rv-mes">${escHtml(m)}</div>` : '';
+    mes = m;
+    return corte + filaRemito(r, terms);
+  }).join('')}</div>`;
+  box.querySelectorAll('.rv-row[data-key]').forEach(row =>
+    row.addEventListener('click', ev => { if (!ev.target.closest('button, a')) verRemito(row.dataset.key); }));
+  box.querySelectorAll('.btn-editar-remito').forEach(btn =>
+    btn.addEventListener('click', () => editarRemito(btn.dataset.key)));
   box.querySelectorAll('.btn-ver-remito').forEach(btn =>
     btn.addEventListener('click', () => verRemito(btn.dataset.key)));
 
@@ -279,7 +311,7 @@ function renderResumen() {
   const rems  = remitosParaListar();
 
   const cuenta = { pendientes: pend.length, entregadas: ocs.length - pend.length, todas: ocs.length, remitos: rems.length };
-  $('rem-filtro').querySelectorAll('.rv-tab').forEach(b => { b.querySelector('b').textContent = cuenta[b.dataset.filtro] ?? ''; });
+  $('rem-filtro').querySelectorAll('.rv-tab').forEach(b => { if (b.dataset.filtro) b.querySelector('b').textContent = cuenta[b.dataset.filtro] ?? ''; });
 
   const pill = $('rv-pend');
   pill.textContent = `${pend.length} por recibir`;
@@ -307,6 +339,8 @@ function renderResumen() {
 function setFiltro(filtro) {
   filtroOC = filtro;
   $('rem-filtro').querySelectorAll('.rv-tab').forEach(b => b.classList.toggle('active', b.dataset.filtro === filtro));
+  $('rv-vista-oc').classList.toggle('active', filtro !== 'remitos');
+  $('rv-chips').classList.toggle('hidden', filtro === 'remitos');
   $('rem-search').placeholder = filtro === 'remitos'
     ? 'Buscar por N° de remito, proveedor, obra, artículo u OC…'
     : 'Buscar por artículo, proveedor, obra, responsable o N° OC…';
@@ -325,6 +359,63 @@ function renderTodo() {
   renderLista();
 }
 
+// ---- Entregas de una OC: qué trajo cada remito hasta llegar al 100% ----
+
+const abiertas = new Set();   // OC desplegadas en la lista
+
+// Renglones de un remito (o de lo que falta): con muchos, los primeros y el resto a un toque.
+const ENT_MAX = 2, FALTA_MAX = 4;
+const verMas = n => `Ver ${plural(n, 'renglón', 'renglones')} más`;
+function renglonesHtml(lista, max) {
+  const fila = x => `<div class="ent-it"><span>${escHtml(x.desc || '—')}</span><b>${fmtQty(x.cant)} ${escHtml(x.unidad || '')}</b></div>`;
+  if (lista.length <= max) return lista.map(fila).join('');
+  const resto = lista.slice(max);
+  return lista.slice(0, max).map(fila).join('') +
+    `<div class="hidden">${resto.map(fila).join('')}</div><button type="button" class="ent-mas" data-n="${resto.length}" aria-expanded="false">${verMas(resto.length)}</button>`;
+}
+
+// El renglón de la OC es el resumen; desplegado, un paso por remito.
+function entregasHtml(oc, e) {
+  // Del primero al último: así se ve cómo se fue completando.
+  const rems = e.remitos.slice().reverse();
+  let antes = 0;
+  const pasos = rems.map((r, n) => {
+    const pct  = calcEntrega(oc, rems.slice(0, n + 1)).pct;
+    const suma = pct - antes;
+    antes = pct;
+    const btn = (que, ic, txt) => `<button type="button" class="foc-btn foc-btn--${que === 'borrar' ? 'del' : que === 'foto' ? 'pdf' : 'edit'}" data-ent="${que}" data-key="${escHtml(r.key)}">${icSvg(ic)}${txt}</button>`;
+    const quien = [isoToDisplay(r.fecha), r.recibidoPor?.nombre && 'recibió ' + r.recibidoPor.nombre, r.editado && 'corregido'].filter(Boolean).join(' · ');
+    return `<li class="ent-paso">
+      <div class="ent-h"><b>Remito ${escHtml(r.nro || '—')}</b><span class="ent-suma">${suma > 0 ? `+${suma}%` : 'sin avance'}</span></div>
+      <div class="ent-s">${escHtml(quien)}</div>
+      ${renglonesHtml((r.items || []).filter(Boolean).map(it => ({ ...it, cant: it.cantidad })), ENT_MAX)}
+      ${r.observaciones ? `<div class="ent-s">${escHtml(r.observaciones)}</div>` : ''}
+      <div class="ent-pie">
+        ${r.key ? `<div class="ent-b">${tieneFoto(r) ? btn('foto', 'file', 'Foto') : ''}${puedeEditar(r) ? btn('editar', 'edit', 'Corregir') : ''}${puedeBorrar(r) ? btn('borrar', 'trash', 'Borrar') : ''}</div>` : `<span class="ent-s">${icSvg('wifi0')} Esperando señal</span>`}
+        <span class="ent-tot">Acumulado ${pct}%</span>
+      </div>
+    </li>`;
+  }).join('');
+  const falta = (oc.items || []).map((it, i) => ({ ...it, cant: e.pendiente[i] })).filter(x => x.cant > 0);
+  return `<div class="ent">
+    ${rems.length ? `<ol class="ent-lista">${pasos}</ol>` : '<div class="rv-vacio-s">Todavía no se cargó ningún remito.</div>'}
+    ${falta.length ? `<div class="ent-falta"><div class="ent-h"><b>Falta que llegue</b><span class="ent-tot">${plural(falta.length, 'renglón', 'renglones')}</span></div>${renglonesHtml(falta, FALTA_MAX)}</div>` : ''}
+  </div>`;
+}
+
+function alternarEntregas(nro) {
+  if (!abiertas.delete(nro)) abiertas.add(nro);
+  renderOCList();
+}
+
+function accionEntrega(que, key) {
+  const r = allRemitos.find(x => x.key === key);
+  if (!r) return;
+  if (que === 'foto')   abrirArchivoDrive(r.drive, 'la foto del remito');
+  if (que === 'editar') editarRemito(key);
+  if (que === 'borrar') borrarRemito(key);
+}
+
 // ---- Ficha del remito (js/fichaRemito.js) ----
 
 function verRemito(key) {
@@ -332,7 +423,7 @@ function verRemito(key) {
   if (!r) return;
   const oc = allOCs.find(o => o.nroOC === r.nroOC);
   abrirFichaRemito(r, oc, allRemitos.filter(x => x.nroOC === r.nroOC),
-    { onBorrar: puedeBorrar(r) ? borrarRemito : null });
+    { onBorrar: puedeBorrar(r) ? borrarRemito : null, onEditar: puedeEditar(r) ? editarRemito : null });
 }
 
 // Un remito cargado de más infla lo recibido y puede dar una OC por entregada
@@ -340,6 +431,37 @@ function verRemito(key) {
 // recién) o un admin.
 function puedeBorrar(r) {
   return viewerIsAdmin || r.recibidoPor?.codigo === viewerCode;
+}
+
+// Corregirlo, los mismos que borrarlo. No si espera señal (la cola lo pisaría al
+// subir) ni si no se ve su OC: sin ella no hay renglones contra los que cargar.
+function puedeEditar(r) {
+  return !!r.key && puedeBorrar(r) && !colaRemitos.some(p => p.remitoKey === r.key) &&
+    allOCs.some(o => o.nroOC === r.nroOC);
+}
+
+function editarRemito(key) {
+  const r  = allRemitos.find(x => x.key === key);
+  const oc = r && allOCs.find(o => o.nroOC === r.nroOC);
+  if (!oc || !puedeEditar(r)) return;
+  cerrarFichaRemito();
+  abrirModal(oc, r);
+}
+
+// «Completó la OC» queda escrito en cada remito al cargarlo. Al corregir o borrar
+// uno, los demás de esa OC pueden dejar de cumplirlo (o empezar a): se rehace en
+// orden de carga y se guarda sólo lo que cambió.
+function recalcularEntregas(oc) {
+  const recibido = (oc.items || []).map(() => 0);
+  allRemitos.filter(r => r.nroOC === oc.nroOC)
+    .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
+    .forEach(r => {
+      (r.items || []).forEach(it => { if (it && recibido[it.idx] != null) recibido[it.idx] += parseFloat(it.cantidad) || 0; });
+      const entrega = (oc.items || []).every((it, i) => recibido[i] >= (parseFloat(it.cant) || 0)) ? 'total' : 'parcial';
+      if (r.entrega === entrega) return;
+      r.entrega = entrega;
+      patchRemito(r.key, { entrega }).catch(e => console.warn('recalcularEntregas:', e));
+    });
 }
 
 async function borrarRemito(key) {
@@ -364,6 +486,7 @@ async function borrarRemito(key) {
   if (fichaRemitoAbierta() === key) cerrarFichaRemito();
   const oc = allOCs.find(o => o.nroOC === rem.nroOC);
   if (oc) {
+    recalcularEntregas(oc);
     actualizarEntregaOC(oc);
     sincronizarPlanillas(oc);
   }
@@ -373,10 +496,22 @@ async function borrarRemito(key) {
 
 // ---- Formulario de carga ----
 
-function abrirModal(oc) {
-  modalOC = oc;
+// Con `rem`, el mismo formulario corrige ese remito en vez de cargar uno nuevo.
+function abrirModal(oc, rem) {
+  modalOC   = oc;
+  modalEdit = rem || null;
 
-  const e = entregasDeOC(oc, true);
+  const e     = entregasDeOC(oc, true, rem?.key);
+  const cargo = i => (rem?.items || []).reduce((s, it) => s + (it && Number(it.idx) === i ? parseFloat(it.cantidad) || 0 : 0), 0);
+
+  // «(0001-12: 5 · 0001-15: 3)»: qué remitos suman lo ya recibido de ese renglón.
+  const aporte = i => {
+    const l = e.remitos.slice().reverse().map(r => [r.nro, (r.items || []).reduce((s, it) => s + (it && Number(it.idx) === i ? parseFloat(it.cantidad) || 0 : 0), 0)]).filter(x => x[1] > 0);
+    return ` (${l.map(([nro, q]) => `${escHtml(nro || 's/n')}: ${fmtQty(q)}`).join(' · ')})`;
+  };
+
+  $('rv-sheet-t').textContent = rem ? 'Corregir remito' : 'Cargar remito';
+  $('btn-rem-guardar').innerHTML = textoGuardar();
 
   $('rem-oc-ref').innerHTML = `<div class="rv-ocref">
     <span class="rv-sq rv-sq--${e.estado}">${icSvg('truck')}</span>
@@ -385,9 +520,8 @@ function abrirModal(oc) {
     ${pillEstado(e)}</div>`;
 
   const items = oc.items || [];
-  $('rem-items').innerHTML = items.length
-    ? items.map((it, i) => {
-        const completo = e.pendiente[i] <= 0;
+  const filas = items.map((it, i) => {
+        const completo = e.pendiente[i] <= 0 && !cargo(i);
         const stp = (d, n) => `<button type="button" class="rv-stp" data-step="${d}" data-idx="${i}" aria-label="${n}">${icSvg(d > 0 ? 'plus' : 'minus')}</button>`;
         return `<div class="rv-it${completo ? ' is-completo' : ''}" data-idx="${i}">
           <div class="rv-it-d">${escHtml(it.desc || '—')}</div>
@@ -395,26 +529,34 @@ function abrirModal(oc) {
             ${completo ? '' : stp(-1, 'Uno menos')}
             <input type="text" class="rem-item-input rv-qv" inputmode="decimal" aria-label="Cantidad recibida de ${escHtml(it.desc || 'este renglón')}"
                    data-idx="${i}" data-pend="${e.pendiente[i]}"
-                   value="${completo ? '0' : fmtInput(e.pendiente[i])}">
+                   value="${completo ? '0' : fmtInput(rem ? cargo(i) : e.pendiente[i])}">
             ${completo ? '' : stp(1, 'Uno más')}
           </div>
           <div class="rv-it-m">
             <span>Pedido <b>${fmtQty(e.pedido[i])}</b> ${escHtml(it.unidad || '')}</span>
-            ${e.recibido[i] > 0 ? `<span>Recibido <b>${fmtQty(e.recibido[i])}</b></span>` : ''}
+            ${e.recibido[i] > 0 ? `<span>${rem ? 'En otros remitos' : 'Recibido'} <b>${fmtQty(e.recibido[i])}</b>${aporte(i)}</span>` : ''}
             <span class="rv-mk"></span>
           </div>
         </div>`;
-      }).join('')
-    : '<div class="rv-vacio-s">Esta OC no tiene ítems cargados: el remito se guarda sin cantidades.</div>';
+      });
+  // Lo que falta, primero. Lo ya completo se pliega si tapa lo pendiente.
+  const listo  = i => e.pendiente[i] <= 0 && !cargo(i);
+  const faltan = filas.filter((_, i) => !listo(i)), listos = filas.filter((_, i) => listo(i));
+  $('rem-items').innerHTML = !items.length
+    ? '<div class="rv-vacio-s">Esta OC no tiene ítems cargados: el remito se guarda sin cantidades.</div>'
+    : faltan.length && listos.length > 3
+      ? `${faltan.join('')}<details class="rv-listos"><summary>${icSvg('chevR')}${listos.length} renglones ya completos</summary>${listos.join('')}</details>`
+      : faltan.concat(listos).join('');
 
-  $('rem-nro').value   = '';
-  $('rem-fecha').value = hoyISO();
-  $('rem-obs').value   = '';
+  $('rem-nro').value   = rem?.nro || '';
+  $('rem-fecha').value = rem ? displayToISODate(rem.fecha) : hoyISO();
+  $('rem-obs').value   = rem?.observaciones || '';
   limpiarFoto();
   document.querySelectorAll('#modal-remito .rv-sec.is-falta').forEach(s => s.classList.remove('is-falta'));
   $('btn-rem-guardar').disabled = false;
   $('rv-sh-body').scrollTop = 0;
   refrescarForm();
+  modalInicial = rem ? estadoForm() : '';
 
   // Sin foco en el N° de remito: lo primero es la foto, y en el celular el
   // teclado tapaba el formulario apenas se abría.
@@ -422,14 +564,26 @@ function abrirModal(oc) {
   $('modal-remito').querySelector('.rv-sheet').focus();
 }
 
+const textoGuardar = () => `${icSvg('checkSm')} ${modalEdit ? 'Guardar cambios' : 'Guardar remito'}`;
+
+// Lo cargado en el formulario, para comparar si se tocó algo.
+const estadoForm = () => JSON.stringify([$('rem-nro').value.trim(), $('rem-fecha').value, $('rem-obs').value.trim(),
+  [...document.querySelectorAll('.rem-item-input')].map(i => parseQty(i.value))]);
+
 function cerrarModal() {
   $('modal-remito').classList.add('hidden');
   limpiarFoto();
-  modalOC = null;
+  modalOC = modalEdit = null;
 }
 
 // Cerrar a mano con la foto ya puesta tira el remito a medio cargar: se pregunta.
 async function cancelarModal() {
+  if (modalEdit) {
+    if ((modalFile || estadoForm() !== modalInicial) && !await showConfirm('Descartar los cambios',
+      'El remito queda como estaba.', { boton: 'Descartar', tono: 'del', icono: 'trash' })) return;
+    cerrarModal();
+    return;
+  }
   if (modalFile && !await showConfirm('Descartar el remito',
     'Se pierde la foto y lo que cargaste de este remito.',
     { boton: 'Descartar', tono: 'del', icono: 'trash' })) return;
@@ -445,7 +599,7 @@ let _borradorTimer = 0;
 
 function guardarBorradorRemito() {
   clearTimeout(_borradorTimer);
-  if (!modalOC || !modalFile) return;
+  if (!modalOC || !modalFile || modalEdit) return;   // una corrección no deja borrador
   const oc = modalOC, file = modalFile, raw = modalRawFile;
   _borradorTimer = setTimeout(() => {
     const cant = {};
@@ -484,7 +638,7 @@ const FALTA_SEC = { foto: 'rv-sec-foto', nro: 'rv-sec-datos', fecha: 'rv-sec-dat
 
 function faltantesRemito() {
   const f = [];
-  if (!modalFile)                  f.push({ id: 'foto',  txt: 'La foto del remito', sub: 'Paso 1 · es el comprobante que queda en Drive', corto: 'la foto' });
+  if (!modalFile && !modalEdit)    f.push({ id: 'foto',  txt: 'La foto del remito', sub: 'Paso 1 · es el comprobante que queda en Drive', corto: 'la foto' });
   if (!$('rem-nro').value.trim())  f.push({ id: 'nro',   txt: 'El N° de remito',    sub: 'Paso 2 · datos del remito', corto: 'el N° de remito' });
   if (!$('rem-fecha').value)       f.push({ id: 'fecha', txt: 'La fecha',            sub: 'Paso 2 · datos del remito', corto: 'la fecha' });
   // Una OC sin ítems cargados no tiene cantidades que pedir: se admite el
@@ -518,15 +672,18 @@ function refrescarForm() {
     if (q !== 0) nada = false;
     if (q < pend) quedan++;
   });
+  // Si la IA (o quien carga) puso algo en un renglón ya completo, que se vea.
+  const plegados = document.querySelector('.rv-listos');
+  if (plegados && [...plegados.querySelectorAll('.rem-item-input')].some(i => parseQty(i.value) > 0)) plegados.open = true;
   $('btn-rem-todo').classList.toggle('on', todo);
   $('btn-rem-vaciar').classList.toggle('on', nada && !todo);
 
   const faltan = faltantesRemito();
   const tilde = (id, ok, n) => { const el = $(id); el.classList.toggle('ok', ok); el.innerHTML = ok ? icSvg('check') : n; };
-  tilde('rv-n-foto',  !!modalFile, '1');
+  tilde('rv-n-foto',  !!modalFile || tieneFoto(modalEdit), '1');
   tilde('rv-n-datos', !faltan.some(f => f.id === 'nro' || f.id === 'fecha'), '2');
   tilde('rv-n-items', !faltan.some(f => f.id === 'items') && inputs.length > 0, '3');
-  $('rv-req-foto').classList.toggle('hidden', !!modalFile);
+  $('rv-req-foto').classList.toggle('hidden', !!modalFile || !!modalEdit);
   // Lo que se completó deja de estar marcado en rojo.
   Object.values(FALTA_SEC).forEach(sec => {
     if (!faltan.some(f => FALTA_SEC[f.id] === sec)) $(sec).classList.remove('is-falta');
@@ -600,6 +757,15 @@ function irAFaltante(id) {
 
 // ---- Foto del remito ----
 
+const tieneFoto = r => !!(r?.drive?.fileId || (r?.drive?.folderId && r?.drive?.archivo));
+
+// Al corregir, la foto ya está archivada: se ve, y sólo si hace falta se cambia.
+function pintarFotoActual() {
+  const ya = tieneFoto(modalEdit) && !modalFile;
+  $('rv-foto-ya').classList.toggle('hidden', !ya);
+  if (ya) $('rv-drop').classList.add('hidden');
+}
+
 // La foto es el primer paso del formulario: es el comprobante que se archiva en
 // Drive y, con "Leer con IA", de ella salen el número, la fecha y las cantidades.
 function setFoto(file) {
@@ -621,6 +787,7 @@ function setFoto(file) {
   pastillaRemito().mostrar(file, { recortar: !!modalRawFile && typeof openScanner === 'function' });
   $('rv-drop').classList.add('hidden');
   $('rv-foto').classList.remove('hidden');
+  pintarFotoActual();
 
   $('btn-rem-ia').classList.toggle('hidden', typeof extractFromRemito !== 'function');
   $('btn-rem-ia').disabled = false;
@@ -639,7 +806,7 @@ function pastillaRemito() {
 
 function limpiarFoto() {
   if (pastillaRem) pastillaRem.limpiar();
-  if (modalFile) borrarBorradorRemito();
+  if (modalFile && !modalEdit) borrarBorradorRemito();
   modalFile = modalRawFile = null;
   if (modalPrevUrl) { URL.revokeObjectURL(modalPrevUrl); modalPrevUrl = null; }
   $('rem-file').value   = '';
@@ -648,6 +815,7 @@ function limpiarFoto() {
   $('rv-thumb').querySelector('.rv-pdf')?.remove();
   $('rv-foto').classList.add('hidden');
   $('rv-drop').classList.remove('hidden');
+  pintarFotoActual();
   $('btn-rem-ia').classList.add('hidden');
   ocultarIA();
   refrescarForm();
@@ -701,7 +869,7 @@ function ocultarIA() {
 async function leerConIA() {
   if (!modalFile || !modalOC || typeof extractFromRemito !== 'function') return;
 
-  const e     = entregasDeOC(modalOC, true);
+  const e     = entregasDeOC(modalOC, true, modalEdit?.key);
   const items = (modalOC.items || []).map((it, i) => ({
     desc:      it.desc   || '',
     unidad:    it.unidad || '',
@@ -933,12 +1101,15 @@ async function guardarRemito() {
   // veces, y eso duplicaría las cantidades recibidas. Cuentan también los que
   // esperan señal en este dispositivo.
   const dup = [...allRemitos, ...colaSinGuardar().map(p => p.record)].find(r =>
+    (!modalEdit || r.key !== modalEdit.key) &&
     (r.nro || '').trim().toLowerCase() === nro.toLowerCase() &&
     (r.proveedor?.nombre || '') === (modalOC.proveedor?.nombre || ''));
   if (dup && !await showConfirm(
     'Remito repetido',
-    `Ya hay un remito ${nro} de ${modalOC.proveedor?.nombre || 'este proveedor'} (OC ${dup.nroOC}).\n\n¿Cargarlo igual?`,
-    { boton: 'Cargar igual', tono: 'warn', icono: 'alert' })) return;
+    `Ya hay un remito ${nro} de ${modalOC.proveedor?.nombre || 'este proveedor'} (OC ${dup.nroOC}).\n\n¿${modalEdit ? 'Guardar' : 'Cargarlo'} igual?`,
+    { boton: modalEdit ? 'Guardar igual' : 'Cargar igual', tono: 'warn', icono: 'alert' })) return;
+
+  if (modalEdit) { await guardarCorreccion(nro, fecha, items); return; }
 
   const e        = entregasDeOC(modalOC, true);
   const completa = (modalOC.items || []).every((_, i) => {
@@ -974,13 +1145,70 @@ async function guardarRemito() {
     await persistirRemito(record, upFile, oc);
   } finally {
     btn.disabled  = false;
-    btn.innerHTML = `${icSvg('checkSm')} Guardar remito`;
+    btn.innerHTML = textoGuardar();
   }
 
   recientes.add(oc.nroOC);
   await refrescarCola();
   cerrarModal();
   renderTodo();
+}
+
+// Corrección de un remito ya cargado. Quién lo recibió y cuándo se cargó no
+// cambian; quién lo corrigió queda en `editado`. Sin conexión no se encola: el
+// formulario queda abierto para reintentar.
+async function guardarCorreccion(nro, fecha, items) {
+  const oc = modalOC, rem = modalEdit, foto = modalFile;
+  if (!foto && estadoForm() === modalInicial) { cerrarModal(); return; }
+
+  const cambios = {
+    nro, fecha,
+    observaciones: $('rem-obs').value.trim(),
+    editado: { ts: Date.now(), codigo: viewerCode, nombre: viewerName }
+  };
+  if ((oc.items || []).length) cambios.items = items;
+
+  const btn = $('btn-rem-guardar');
+  btn.disabled  = true;
+  btn.innerHTML = '<span class="spinner"></span> Guardando…';
+  try {
+    await patchRemito(rem.key, cambios);
+    Object.assign(rem, cambios);
+    recalcularEntregas(oc);
+    actualizarEntregaOC(oc);
+    sincronizarPlanillas(oc);
+    if (foto) {
+      const up = new File([foto], nombreArchivoDrive('Remito', foto.name, nro), { type: foto.type });
+      const { key, ...record } = rem;
+      await archivarFoto(key, record, up, oc, `Remito ${nro} corregido.`);
+    } else toast(`Remito ${nro} corregido.`, 'success');
+  } catch (e) {
+    console.error('guardarCorreccion:', e);
+    toast('No se pudieron guardar los cambios. Probá de nuevo.', 'error');
+    return;
+  } finally {
+    btn.disabled  = false;
+    btn.innerHTML = textoGuardar();
+  }
+  await refrescarCola();
+  cerrarModal();
+  renderTodo();
+}
+
+// Sube la foto de un remito que ya existe en la base; si falla, queda en la cola.
+async function archivarFoto(key, record, upFile, oc, listo, id) {
+  const meta = ocMetaDe(oc);
+  try {
+    const drive = await subirRemitoADrive(upFile, meta);
+    await patchRemito(key, { drive });
+    const local = allRemitos.find(r => r.key === key);
+    if (local) local.drive = drive;
+    toast(listo, 'success');
+  } catch (err) {
+    console.error('subirRemitoADrive:', err);
+    await encolar({ id: id || 'rem_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8), remitoKey: key, record, file: upFile, meta });
+    toast('Remito guardado. La foto se sube cuando vuelva la conexión.', 'warning');
+  }
 }
 
 // El remito se carga en obra: el registro (Firebase) y la foto (Drive) pueden
@@ -1007,17 +1235,7 @@ async function persistirRemito(record, upFile, oc) {
 
   if (!upFile) { toast(`Remito ${record.nro} cargado.`, 'success'); return; }
 
-  try {
-    const drive = await subirRemitoADrive(upFile, meta);
-    await patchRemito(key, { drive });
-    const local = allRemitos.find(r => r.key === key);
-    if (local) local.drive = drive;
-    toast(`Remito ${record.nro} cargado y archivado en Drive.`, 'success');
-  } catch (err) {
-    console.error('subirRemitoADrive:', err);
-    await encolar({ id, remitoKey: key, record, file: upFile, meta });
-    toast('Remito guardado. La foto se sube cuando vuelva la conexión.', 'warning');
-  }
+  await archivarFoto(key, record, upFile, oc, `Remito ${record.nro} cargado y archivado en Drive.`, id);
 }
 
 async function encolar(entry) {
@@ -1139,6 +1357,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btn = ev.target.closest('.rv-tab');
     if (btn) setFiltro(btn.dataset.filtro);
   });
+  $('rv-vista-oc').addEventListener('click', () => { if (filtroOC === 'remitos') setFiltro('pendientes'); });
   $('rv-ver-todos').addEventListener('click', () => setFiltro('remitos'));
 
   $('rem-search').addEventListener('input', () => { pager.reset('remoc'); pager.reset('remlist'); renderLista(); });
@@ -1181,6 +1400,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     drop.classList.remove('drag-over');
     adjuntarArchivo(e.dataTransfer.files[0]);
   });
+  $('btn-foto-ver').addEventListener('click', () => { if (modalEdit) abrirArchivoDrive(modalEdit.drive, 'la foto del remito'); });
+  $('btn-foto-cambiar').addEventListener('click', () => { $('rv-foto-ya').classList.add('hidden'); $('rv-drop').classList.remove('hidden'); });
   $('rv-thumb').addEventListener('click', () => pastillaRemito().abrir());
   $('btn-rem-ia').addEventListener('click', leerConIA);
 

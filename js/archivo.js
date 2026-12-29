@@ -1,11 +1,16 @@
 /* VIMECO — Archivo: los archivos de Compras, en carpetas (traída de Leva).
 
    Tres niveles fijos:
-     1. Carpetas por mes, por obra o por proveedor.
+     1. Carpetas por mes, por obra o por proveedor, con cuántas OC tiene cada una.
      2. El listado de OC de esa carpeta, ordenable y con lo que le falta.
-     3. Los archivos de la OC en orden fijo: OC, presupuesto, facturas,
-        remitos y el resto, con un hueco para lo que falta.
-   En el teléfono se ve un nivel por vez; en la compu, los tres en columnas.
+     3. La OC como lista de control: OC, presupuesto, facturas, remitos y
+        entrega, con tilde lo que está y «Cargar» lo que falta.
+   Las listas llevan lo justo para encontrar la OC: monto, obra y demás se ven
+   al abrirla. «Incompletas» deja sólo las carpetas y las OC a las que les falta
+   la factura o el remito.
+   En el teléfono se ve un nivel por vez; en la compu, los tres en columnas, y
+   siempre hay una carpeta y una OC abiertas: si no se eligió, la primera
+   (`vista` es lo que se ve; `st`, lo elegido, que es lo que va en la URL).
    Dónde estás va en la URL (`?v=obra&f=…&oc=oc:000700000382`), así el botón
    Atrás sube un nivel y un link deja abierta la carpeta.
 
@@ -29,7 +34,7 @@
   // Lo que tiene que tener una OC, en el orden en que se muestra.
   const DOCS = [['oc', 'OC'], ['presupuesto', 'Presupuesto'], ['factura', 'Factura'], ['remito', 'Remito']];
   const DIMS = { mes: 'Por mes', obra: 'Por obra', prov: 'Por proveedor' };
-  const ICONO_DIM = { mes: 'calendar', obra: 'building', prov: 'store' };
+  const ICONO_DIM = { obra: 'building', prov: 'store' };
   // Estados en los que la OC no tiene PDF emitido o ya no espera factura ni remito.
   const SIN_PDF = ['pendiente', 'rechazada', 'cancelada'];
   const CERRADA = ['anulada', 'pendiente', 'rechazada', 'cancelada'];
@@ -42,6 +47,7 @@
   let porCarpeta = new Map(); // folderId de Drive → [id de OC]
   let docsReg = new Map();    // id de doc → doc (para los clicks)
   let st = { v: 'mes', f: '', oc: '', orden: 'fecha', inc: false };
+  let vista = { f: '', oc: '' };
   let limite = PAGINA;
   const ancho = window.matchMedia('(min-width: 960px)');
 
@@ -68,12 +74,12 @@
 
   function tile(a) {
     const m = a.mime || '', n = (a.nombre || '').toLowerCase();
-    if (m === 'application/pdf' || n.endsWith('.pdf')) return ['pdf', 'PDF'];
-    if (m.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/.test(n)) return ['img', 'IMG'];
-    if (/sheet|excel|csv/.test(m) || /\.(xlsx?|csv)$/.test(n)) return ['xls', 'XLS'];
-    if (/word|document/.test(m) || /\.docx?$/.test(n)) return ['doc', 'DOC'];
+    if (m === 'application/pdf' || n.endsWith('.pdf')) return 'PDF';
+    if (m.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/.test(n)) return 'IMG';
+    if (/sheet|excel|csv/.test(m) || /\.(xlsx?|csv)$/.test(n)) return 'XLS';
+    if (/word|document/.test(m) || /\.docx?$/.test(n)) return 'DOC';
     const ext = (n.match(/\.([a-z0-9]{1,4})$/) || [])[1];
-    return ['otro', ext ? ext.toUpperCase() : '—'];
+    return ext ? ext.toUpperCase() : '—';
   }
 
   function fmtPeso(n) {
@@ -87,6 +93,7 @@
     const t = Number(o.h.total) || 0;
     return t ? (o.h.moneda === 'USD' ? 'US$ ' : '$ ') + t.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
   };
+  const diaMes = ts => fecha(ts).slice(0, 5);
   const fecha = ts => ts ? new Date(ts).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
   const claveMes = ts => { const d = new Date(ts || 0); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   const nombreMes = k => {
@@ -145,17 +152,17 @@
       if (o.folder && !SIN_PDF.includes(o.estado))
         doc({ tipo: 'oc', nombre: 'OC ' + o.nro + '.pdf', prefijo: 'OC_' + o.nro + '_', folderId: o.folder, ts: o.ts, mime: 'application/pdf', porNombre: true });
       const fuente = idDeLink(h.fuenteUrl);
-      if (fuente) doc({ tipo: 'presupuesto', nombre: 'Presupuesto', fileId: fuente, ts: o.ts });
-      Object.values(h.adjuntos || {}).forEach(a => {
+      if (fuente) doc({ tipo: 'presupuesto', nombre: 'Presupuesto', fileId: fuente, ts: o.ts, esFuente: true });
+      Object.entries(h.adjuntos || {}).forEach(([adjKey, a]) => {
         if (!a || !a.nombre) return;
         doc({ tipo: a.tipo === 'factura' ? 'factura' : tipoPorNombre(a.nombre) === 'oc' ? 'otro' : tipoPorNombre(a.nombre),
-          nombre: a.nombre, ts: a.ts, por: a.por, fileId: a.fileId || null, folderId: a.folderId || o.folder });
+          nombre: a.nombre, ts: a.ts, por: a.por, fileId: a.fileId || null, folderId: a.folderId || o.folder, adjKey });
       });
       (remitosOC[h.nroOC] || []).forEach(r => {
         const d = r.drive || {};
         const tiene = d.fileId || (d.folderId && d.archivo);
         doc({ tipo: 'remito', nombre: d.archivo || ('Remito ' + (r.nro || '')), ts: r.timestamp, por: r.recibidoPor && r.recibidoPor.nombre,
-          fileId: d.fileId || null, folderId: d.folderId || null, sinArchivo: !tiene });
+          fileId: d.fileId || null, folderId: d.folderId || null, sinArchivo: !tiene, remKey: r.key, nroRem: r.nro });
       });
       if (_carpetas.has(o.folder) && _carpetas.get(o.folder).files) completarDocs(o, _carpetas.get(o.folder).files);
       docsCotizacion(o);
@@ -249,7 +256,7 @@
   // A lo sumo un repintado cada 400 ms, aunque las carpetas lleguen seguidas.
   function repintarPronto() {
     if (_repintar) return;
-    _repintar = setTimeout(() => { _repintar = 0; armar(); pintarUso(); pintar(true); }, 400);
+    _repintar = setTimeout(() => { _repintar = 0; armar(); pintar(true); }, 400);
   }
 
   // ---- Presupuestos sin link ----
@@ -366,35 +373,32 @@
     if (!id) return '';
     pedirCotizacion(id);
     const c = _cots.get(id);
-    const lbl = t => `<div class="ar-lbl">Cotización<i>${esc(t)}</i></div>`;
-    if (!c.listo) return lbl('') + `<div class="ar-falta ar-falta--info">${icSvg('search')}Buscando la comparativa…</div>`;
-    if (!o.cot) return lbl('') + `<div class="ar-falta ar-falta--info">${icSvg('info')}${c.error
-      ? 'No se pudo traer la comparativa de la que salió esta OC.' : 'La comparativa de la que salió esta OC se borró de Cotizaciones.'}</div>`;
+    const caja = (t, h) => `<div class="ar-lbl">Cotización<i>${esc(t)}</i></div><div class="ar-rows">${h}</div>`;
+    if (!c.listo) return caja('', filaCk(false, 'Comparativa', notaCk('Buscándola…')));
+    if (!o.cot) return caja('', filaCk(false, 'Comparativa', notaCk(c.error
+      ? 'No se pudo traer la comparativa de la que salió esta OC.' : 'La comparativa de la que salió esta OC se borró de Cotizaciones.')));
     const cot = o.cot;
     const q = cuadroArmable(cot);
-    let tarjeta = '';
+    let h = '';
     if (q) {
       const cta = q.justa || q.amplia;
       const sub = [plural(q.pids.length, 'presupuesto comparado', 'presupuestos comparados'),
         cta && cta.mejor ? 'más barato: ' + nombreCotizado(cot.presupuestos[cta.mejor]) : '',
         cot.comparacion.ts ? 'el ' + fecha(cot.comparacion.ts) : ''].filter(Boolean).join(' · ');
       // «Abrir» lleva a Cotizaciones, que por ahora es sólo para 0000.
-      tarjeta = `<div class="ar-ent ar-ent--cot">
-        <button type="button" class="ar-ent-ver" data-cot-pdf title="Ver el informe de la comparativa en PDF">
-          <span class="ar-ent-tx"><b>Informe de la comparativa</b><small>${esc(sub)}</small></span>
-          <span class="ar-ent-cta">${icSvg('eye')}Ver</span>
-        </button>
-        ${codigo === '0000' ? `<a class="ar-ent-xls" href="cotizaciones.html?c=${encodeURIComponent(cot.id)}" title="Abrir en Cotizaciones">${icSvg('layers')}Abrir</a>` : ''}
-      </div>`;
+      h += filaCk(true, 'Informe de la comparativa', notaCk(sub),
+        '<button type="button" class="ar-lk" data-cot-pdf title="Ver el informe de la comparativa en PDF">Ver</button>' +
+        (codigo === '0000' ? `<a class="ar-lk" href="cotizaciones.html?c=${encodeURIComponent(cot.id)}" title="Abrir en Cotizaciones">Abrir</a>` : ''));
     }
-    const filas = o.cotDocs.length ? `<div class="ar-rows">${o.cotDocs.map(a => itemHtml(a)).join('')}</div>` : '';
-    return lbl([cot.titulo, plural(o.cotDocs.length, 'presupuesto', 'presupuestos')].filter(Boolean).join(' · ')) + tarjeta + filas;
+    if (o.cotDocs.length) h += filaCk(true, o.cotDocs.length > 1 ? 'Presupuestos cotizados' : 'Presupuesto cotizado', o.cotDocs.map(a =>
+      `<button type="button" class="ar-ck-f" data-id="${esc(a.id)}" title="${esc(a.nombre)}"><span>${esc(a.nombre)}</span><small>${a.etiqueta === 'Elegido' ? '<b class="ar-eleg">Elegido</b> ' : ''}${esc(a.detalle)}</small></button>`).join(''));
+    return h ? caja(cot.titulo || '', h) : '';
   }
 
   // El informe se arma al momento con lo guardado (no está en Drive). Lo cotizado
   // en dólares se pasa con el oficial guardado en la OC.
   function verCotizacion() {
-    const o = st.oc && ocs.get(st.oc);
+    const o = ocs.get(vista.oc);
     if (!o || !o.cot) return;
     const nombre = nombreCotizacionPdf(o.cot);
     const r = o.h.cotizacion && o.h.cotizacion.oficial;
@@ -416,7 +420,7 @@
   }
   function ir(cambios) {
     st = { ...st, ...cambios };
-    if ('f' in cambios && !('orden' in cambios)) { st.orden = 'fecha'; st.inc = false; limite = PAGINA; }
+    if ('f' in cambios && !('orden' in cambios)) { st.orden = 'fecha'; limite = PAGINA; }
     try { localStorage.setItem(KEY_DIM, st.v); } catch (_) {}
     history.pushState({ archivo: 1 }, '', url(st));
     pintar();
@@ -440,41 +444,48 @@
 
   // ---- Pintar ----
 
-  // `suave`: repintado porque llegó una carpeta de Drive; no mueve el scroll de
+  // `suave`: repintar con datos nuevos (llegó una carpeta de Drive) sin mover
   // las columnas.
   function pintar(suave) {
     const q = $('ar-q').value.trim().toLowerCase();
     $('ar-dim').querySelectorAll('[data-dim]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.dim === st.v)));
+    $('ar-inc').setAttribute('aria-pressed', String(st.inc));
     $('ar-cols').classList.toggle('hidden', !!q);
-    $('ar-crumbs').classList.toggle('hidden', !!q || !st.f);
     $('ar-res').classList.toggle('hidden', !q);
-    if (q) { pintarBusqueda(q); armarAbc(); return; }
+    if (q) { $('ar-cuerpo').dataset.nivel = '1'; pintarBusqueda(q); barra.armar(); return; }
 
     if (st.oc && !ocs.has(st.oc)) st.oc = '';
-    const lista1 = carpetas(st.v);
+    // Con «Incompletas», la carpeta abierta se queda aunque ya no le falte nada.
+    const lista1 = carpetas(st.v).map(([k, l]) => [k, st.inc ? l.filter(incompleta) : l]).filter(([k, l]) => l.length || k === st.f);
     if (st.f && !lista1.some(([k]) => k === st.f)) { st.f = ''; st.oc = ''; }
     // En la compu siempre hay una carpeta abierta: la primera.
     const f = st.f || (ancho.matches ? (lista1[0] || [''])[0] : '');
 
-    const scroll = suave ? ['ar-c1', 'ar-c2', 'ar-c3'].map(id => $(id).scrollTop) : null;
-    $('ar-cols').dataset.nivel = st.oc ? '3' : st.f ? '2' : '1';
-    pintarMigas(f);
-    $('ar-c1').innerHTML = nivel1(lista1, f);
-    $('ar-c2').innerHTML = f ? nivel2(f) : '';
-    $('ar-c3').innerHTML = st.oc ? nivel3(st.oc) : `<div class="ar-ph">${f ? 'Elegí una OC para ver sus archivos.' : ''}</div>`;
-    if (scroll) ['ar-c1', 'ar-c2', 'ar-c3'].forEach((id, i) => { $(id).scrollTop = scroll[i]; });
+    const cols = ['ar-c1', 'ar-c2', 'ar-c3'];
+    const scroll = suave && ancho.matches ? cols.map(id => $(id).scrollTop) : null;
+    // La OC que se estaba viendo sin elegirla se queda, aunque al llegar datos cambie cuál es la primera.
+    const lf = f ? listaDe(f) : [];
+    const sigue = suave && vista.f === f && lf.some(o => o.id === vista.oc) ? vista.oc : '';
+    vista = { f, oc: st.oc || (ancho.matches ? sigue || (lf[0] || {}).id || '' : '') };
+    // Primero la carpeta de Drive de la OC abierta; después, las del listado.
+    if (vista.oc) pedirCarpetas([ocs.get(vista.oc)]);
+    $('ar-cuerpo').dataset.nivel = st.oc ? '3' : st.f ? '2' : '1';
+    const letras = [];
+    $('ar-c1').innerHTML = nivel1(lista1, f, letras);
+    $('ar-c2').innerHTML = f ? nivel2(f, lf) : '';
+    $('ar-c3').innerHTML = vista.oc ? nivel3(vista.oc) : '';
+    if (scroll) cols.forEach((id, i) => { $(id).scrollTop = scroll[i]; });
     else if (ancho.matches) {
       // Lo abierto (desde la búsqueda, un link o al cambiar de vista) puede
       // quedar fuera de la columna: se la corre hasta mostrarlo.
       aLaVista($('ar-c1'), $('ar-c1').querySelector('.ar-fd[aria-current="true"]'));
-      aLaVista($('ar-c2'), $('ar-c2').querySelector('.ar-r--oc[aria-current="true"]'));
+      aLaVista($('ar-c2'), $('ar-c2').querySelector('.ar-r[aria-current="true"]'));
     }
-    if (st.oc) pedirCarpetas([ocs.get(st.oc)]);
-    armarAbc();
+    barra.poner(letras, l => $('ar-c1').querySelector(`.ar-fd[data-ini="${l}"]`));
   }
 
-  // En la compu cada columna es sticky (posicionada): el offsetTop de lo de
-  // adentro es contra la columna.
+  // En la compu cada columna es posicionada: el offsetTop de lo de adentro es
+  // contra la columna.
   function aLaVista(col, el) {
     if (!el) return;
     const top = el.offsetTop, alto = el.offsetHeight;
@@ -482,96 +493,9 @@
       col.scrollTop = top - (col.clientHeight - alto) / 2;
   }
 
-  // ---- Barra de letras (Por proveedor) ----
-  // Es la barra de desplazamiento de la lista: el tirador marca lo que se ve,
-  // cada letra está a la altura donde empieza su inicial (corridas lo justo
-  // para que no se pisen) y se resalta la de lo que está arriba de todo, o la
-  // de la carpeta abierta mientras se la vea.
-  // Tocar una letra salta a ella; deslizar recorre la lista pasando por cada
-  // letra justo cuando el dedo está encima.
-
-  const letraDe = k => {
-    const c = k.normalize('NFD').replace(/[̀-ͯ]/g, '').charAt(0).toUpperCase();
-    return /[A-Z]/.test(c) ? c : '#';
-  };
-
-  // Compu: se desplaza la columna. Teléfono: la página (debajo del header).
-  function desplazador() {
-    if (ancho.matches) {
-      const c = $('ar-c1');
-      return { pos: el => el.offsetTop - 6, total: c.scrollHeight, vista: c.clientHeight, get: () => c.scrollTop, set: v => { c.scrollTop = v; } };
-    }
-    return { pos: el => el.getBoundingClientRect().top + scrollY - 72, total: document.documentElement.scrollHeight, vista: innerHeight,
-      get: () => scrollY, set: v => scrollTo(0, v) };
-  }
-
-  let abc = null;   // { el, sc, H, max, th, an: [{ l, b, a, y }], sel: { a, z, l }, vista, activa }
-  function armarAbc() {
-    const el = $('ar-c1').querySelector('.ar-abc');
-    const ve = !!el && !$('ar-cols').classList.contains('hidden') && getComputedStyle($('ar-c1')).display !== 'none';
-    document.documentElement.classList.toggle('ar-sin-barra', ve && !ancho.matches);
-    $('ar-c1').classList.toggle('ar-col--abc', ve);
-    abc = null;
-    if (!ve) return;
-    if (ancho.matches) el.style.height = Math.max(0, $('ar-c1').clientHeight - 8) + 'px';
-    const sc = desplazador(), H = el.clientHeight, max = Math.max(1, sc.total - sc.vista);
-    const th = Math.min(H, Math.max(28, H * sc.vista / sc.total));
-    const bs = [...el.querySelectorAll('[data-letra]')];
-    const paso = Math.min(17, H / bs.length);
-    const an = bs.map(b => {
-      const a = Math.max(0, Math.min(max, sc.pos($('ar-c1').querySelector(`.ar-fd[data-ini="${b.dataset.letra}"]`))));
-      return { l: b.dataset.letra, b, a, y: th / 2 + a / max * (H - th) };
-    });
-    an.forEach((x, i) => { x.y = Math.max(x.y, paso / 2, i ? an[i - 1].y + paso : 0); });
-    for (let i = an.length - 1; i >= 0; i--) an[i].y = Math.min(an[i].y, i < an.length - 1 ? an[i + 1].y - paso : H - paso / 2);
-    an.forEach(x => { x.b.style.top = (x.y - paso / 2) + 'px'; x.b.style.height = paso + 'px'; });
-    el.querySelector('.ar-abc-th').style.height = th + 'px';
-    const fd = $('ar-c1').querySelector('.ar-fd[aria-current="true"]');
-    const sel = fd && fd.dataset.f !== 'Sin proveedor' ? { a: sc.pos(fd), z: sc.pos(fd) + fd.offsetHeight, l: letraDe(fd.dataset.f) } : null;
-    abc = { el, sc, H, max, th, an, sel, vista: sc.vista, activa: '' };
-    seguirAbc();
-  }
-
-  function seguirAbc() {
-    if (!abc || !abc.el.isConnected) return;
-    const s = abc.sc.get();
-    abc.el.querySelector('.ar-abc-th').style.transform = `translateY(${Math.min(1, s / abc.max) * (abc.H - abc.th)}px)`;
-    let act = abc.an[0];
-    abc.an.forEach(x => { if (x.a <= s + 4) act = x; });
-    const v = abc.sel;
-    if (v && v.a >= s - 4 && v.z <= s + abc.vista + 4) act = abc.an.find(x => x.l === v.l) || act;
-    if (act.l !== abc.activa) {
-      abc.an.forEach(x => x.b.classList.toggle('on', x === act));
-      abc.activa = act.l;
-      const bu = abc.el.querySelector('.ar-abc-bu');
-      bu.textContent = act.l;
-      bu.style.top = act.y + 'px';
-    }
-  }
-
-  // Altura en la barra → desplazamiento, por tramos entre las letras.
-  function desplDeY(y) {
-    const p = [{ y: 0, a: 0 }, ...abc.an, { y: abc.H, a: abc.max }];
-    for (let i = 1; i < p.length; i++)
-      if (y <= p[i].y) return p[i - 1].a + (p[i].a - p[i - 1].a) * (p[i].y > p[i - 1].y ? (y - p[i - 1].y) / (p[i].y - p[i - 1].y) : 1);
-    return abc.max;
-  }
-
-  function irALetra(l) {
-    const x = abc && abc.an.find(z => z.l === l);
-    if (x) { abc.sc.set(x.a); seguirAbc(); }
-  }
-
-  function pintarMigas(f) {
-    const p = [`<button type="button" data-nav="raiz">Archivo</button>`];
-    if (f) p.push(st.oc ? `<button type="button" data-nav="f">${esc(nombreCarpeta(f, st.v))}</button>` : `<span>${esc(nombreCarpeta(f, st.v))}</span>`);
-    if (st.oc) p.push(`<span>${esc('OC ' + ocs.get(st.oc).nro)}</span>`);
-    $('ar-crumbs').innerHTML = p.join('<i>›</i>');
-  }
-
-  function nivel1(lista, f) {
-    // Por proveedor, la barra de desplazamiento lleva las iniciales.
-    const letras = [];
+  // Por proveedor, la barra de letras (js/barraLetras.js) hace de barra de
+  // desplazamiento: cada inicial marca su primera carpeta (`data-ini`).
+  function nivel1(lista, f, letras) {
     const ini = st.v === 'prov' ? k => {
       if (k === 'Sin proveedor') return '';
       const c = letraDe(k);
@@ -579,18 +503,13 @@
       letras.push(c);
       return ` data-ini="${c}"`;
     } : () => '';
-    const grid = lista.map(([k, l]) => {
-      const inc = l.filter(incompleta).length;
-      const n = l.reduce((s, o) => s + archivosDe(o).length, 0);
-      return `<button type="button" class="ar-fd" data-f="${esc(k)}"${ini(k)} aria-current="${k === f}"><span class="ar-fd-ic">${icSvg(ICONO_DIM[st.v])}</span>
-        <b>${esc(nombreCarpeta(k, st.v))}</b><small>${plural(l.length, 'OC', 'OC')} · ${plural(n, 'archivo', 'archivos')}</small>
-        <em class="${inc ? '' : 'ok'}">${inc ? plural(inc, 'sin factura o remito', 'sin factura o remito') : 'Todo cargado'}</em></button>`;
-    }).join('');
-    // En el orden de la lista (los que empiezan con número van primero).
-    const abc = letras.length > 1 ? `<div class="ar-abc-w"><nav class="ar-abc" aria-label="Ir a la letra"><span class="ar-abc-th"></span>${letras
-      .map(c => `<button type="button" data-letra="${c}">${c}</button>`).join('')}<span class="ar-abc-bu" aria-hidden="true"></span></nav></div>` : '';
-    return abc + `<div class="ar-lbl">${DIMS[st.v]}<i>${plural(lista.length, 'carpeta', 'carpetas')}</i></div>` +
-      (lista.length ? `<div class="ar-fgrid${abc ? ' ar-fgrid--abc' : ''}">${grid}</div>` : `<div class="ar-ph">Todavía no hay OC.</div>`);
+    const que = st.inc ? ['OC incompleta', 'OC incompletas'] : ['OC', 'OC'];
+    const fila = (k, nombre, n) => `<button type="button" class="ar-fd" data-f="${esc(k)}"${ini(k)} aria-current="${k === f}"><b>${esc(nombre)}</b><small aria-label="${esc(plural(n, que[0], que[1]))}">${n}</small></button>`;
+    const caja = filas => `<div class="ar-rows">${filas.join('')}</div>`;
+    if (!lista.length) return `<div class="ar-ph">${st.inc ? 'No hay OC incompletas.' : 'Todavía no hay OC.'}</div>`;
+    if (st.v !== 'mes') return caja(lista.map(([k, l]) => fila(k, k, l.length)));
+    return [...new Set(lista.map(([k]) => k.slice(0, 4)))].map(anio => `<div class="ar-lbl">${anio}</div>` +
+      caja(lista.filter(([k]) => k.startsWith(anio)).map(([k, l]) => fila(k, nombreMes(k).split(' ')[0], l.length)))).join('');
   }
 
   function ordenar(l) {
@@ -602,64 +521,43 @@
     return r;
   }
 
-  const dots = o => `<span class="ar-dots" title="${DOCS.map(([t, n]) => n + (docsDe(o, t).length ? ': sí' : ': falta')).join(' · ')}">` +
-    DOCS.map(([t]) => `<span class="ar-dot ${t} ${docsDe(o, t).length ? 'on' : ''}"></span>`).join('') + `</span>`;
-  const leyenda = `<div class="ar-ley">${DOCS.map(([t, n]) => `<span><span class="ar-dot on ${t}"></span>${n}</span>`).join('')}<span><span class="ar-dot"></span>Falta</span></div>`;
+  // Las OC de una carpeta que se ven, en orden.
+  const listaDe = f => ordenar([...ocs.values()].filter(o => claveOC(o, st.v) === f && (!st.inc || incompleta(o))));
+
+  // En las listas, sólo lo que pide atención: el estado o lo que falta. Una OC
+  // completa no dice nada.
+  function aviso(o) {
+    if (CERRADA.includes(o.estado)) return `<span class="ar-av ${o.estado === 'pendiente' ? '' : 'ar-av--no'}">${esc(o.estado.charAt(0).toUpperCase() + o.estado.slice(1))}</span>`;
+    const f = !docsDe(o, 'factura').length, r = !docsDe(o, 'remito').length;
+    return f || r ? `<span class="ar-av">Falta ${f && r ? 'factura y remito' : f ? 'factura' : 'remito'}</span>` : '';
+  }
   const etiquetaEstado = o => CERRADA.includes(o.estado)
     ? `<span class="ar-est ${o.estado === 'pendiente' ? 'ar-est--pend' : ''}">${esc(o.estado.charAt(0).toUpperCase() + o.estado.slice(1))}</span>` : '';
-  // Sólo en la ficha, al lado de «Pendiente»: a quién se le pidió la firma.
+  // Sólo en la cabecera de la OC, en vez de «Pendiente»: a quién se le pidió la firma.
   function etiquetaAutorizacion(o) {
-    if (o.estado !== 'pendiente') return '';
-    const quien = o.h.autorizacion && o.h.autorizacion.solicitadoA && o.h.autorizacion.solicitadoA.nombre;
+    const a = o.h.autorizacion, quien = a && a.solicitadoA && a.solicitadoA.nombre;
     return `<span class="ar-est ar-est--pend">Esperando autorización${quien ? ' de ' + esc(quien) : ''}</span>`;
   }
 
-  function nivel2(f) {
-    const todas = [...ocs.values()].filter(o => claveOC(o, st.v) === f);
-    let l = st.inc ? todas.filter(incompleta) : todas;
-    l = ordenar(l);
+  function nivel2(f, l) {
     // La otra dimensión es la que distingue a una OC de otra en esta carpeta.
     const otra = st.v === 'prov' ? 'obra' : 'prov';
-    const opciones = [['fecha', 'Fecha'], ['nro', 'N°'], [otra, otra === 'obra' ? 'Obra' : 'Proveedor']];
-    const n = todas.reduce((s, o) => s + archivosDe(o).length, 0);
+    const opciones = [['fecha', 'Por fecha'], ['nro', 'Por N°'], [otra, DIMS[otra]]];
     const vis = l.slice(0, limite);
     pedirCarpetas(vis);
     return `<div class="ar-fh"><h2>${esc(nombreCarpeta(f, st.v))}</h2>
-        <p>${plural(todas.length, 'OC', 'OC')} · ${plural(n, 'archivo', 'archivos')}</p></div>
+        <select class="ar-ord" id="ar-ord" aria-label="Ordenar">${opciones.map(([k, n]) =>
+          `<option value="${k}"${k === st.orden ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
       ${st.v === 'obra' ? entregaObra(f) : ''}
-      <div class="ar-bar"><div class="ar-seg ar-seg--sm" role="group" aria-label="Ordenar OC">${opciones.map(([k, nom]) =>
-        `<button type="button" data-orden="${k}" aria-pressed="${k === st.orden}">${nom}</button>`).join('')}</div>
-        <button type="button" class="ar-tog" data-inc aria-pressed="${st.inc}">Sin factura o remito</button></div>
-      ${vis.length ? `<div class="ar-rows">` + vis.map(o => {
-        // Tres renglones: N° (con fecha, monto y estado), proveedor, obra · quien la emitió.
-        const sub = [o.obra || 'Sin obra', o.h.responsable && o.h.responsable.nombre].filter(Boolean).join(' · ');
-        return `<button type="button" class="ar-r ar-r--oc" data-oc="${esc(o.id)}" aria-current="${o.id === st.oc}">
-          <span class="ar-r-tx">
-            <span class="ar-r-l1"><span class="ar-r-n">${esc(o.nro)}</span><span class="ar-r-f">${esc(fecha(o.ts))}</span>${montoOC(o) ? `<span class="ar-r-m">${esc(montoOC(o))}</span>` : ''}${etiquetaEstado(o)}</span>
-            <b>${esc(o.prov || 'Sin proveedor')}</b><small>${esc(sub)}</small></span>
-          ${dots(o)}${icSvg('chevron', 'ar-chev')}</button>`;
-      }).join('') + `</div>` : `<div class="ar-ph">Todas las OC de esta carpeta tienen factura y remito.</div>`}
-      ${l.length > limite ? `<button type="button" class="ar-mas" id="ar-mas">Ver ${Math.min(PAGINA, l.length - limite)} más</button>` : ''}
-      ${vis.length ? leyenda : ''}`;
-  }
-
-  function itemHtml(a, conOC, asignable) {
-    const [cls, lbl] = tile(a);
-    const o = conOC && ocs.get(a.ocId);
-    const meta = [o ? 'OC ' + o.nro : '', a.detalle, fecha(a.ts), a.size ? fmtPeso(a.size) : '', a.por].filter(Boolean).join(' · ');
-    return `<div class="ar-item">
-      <button type="button" class="ar-open" data-id="${esc(a.id)}" ${a.sinArchivo ? 'disabled title="Se cargó sin archivo"' : ''}>
-        <span class="ar-tile ar-tile--${cls}">${esc(a.sinArchivo ? '—' : lbl)}</span>
-        <span class="ar-r-tx"><b>${esc(a.nombre)}</b>
-          <small><span class="ar-tipo ar-tipo--${esc(a.etiqueta === 'Elegido' ? 'elegido' : a.tipo)}">${esc(a.etiqueta || NOMBRE_TIPO[a.tipo] || 'Otro')}</span>${esc(a.sinArchivo ? 'sin archivo' : meta)}</small></span>
-      </button>
-      ${asignable ? `<button type="button" class="ar-asig" data-asignar="${esc(a.id)}">Es de esta OC</button>` : ''}
-    </div>`;
+      ${vis.length ? `<div class="ar-rows">` + vis.map(o => `<button type="button" class="ar-r" data-oc="${esc(o.id)}" aria-current="${o.id === vista.oc}">
+          <span class="ar-r-tx"><b>${esc(otra === 'obra' ? o.obra || 'Sin obra' : o.prov || 'Sin proveedor')}</b>
+            <span class="ar-r-l2"><small>${esc(o.nro)} · ${st.v === 'mes' ? diaMes(o.ts) : fecha(o.ts)}</small>${aviso(o)}</span></span></button>`).join('') + `</div>`
+        : `<div class="ar-ph">No hay OC incompletas en esta carpeta.</div>`}
+      ${l.length > limite ? `<button type="button" class="ar-mas" id="ar-mas">Ver ${Math.min(PAGINA, l.length - limite)} más</button>` : ''}`;
   }
 
   // ---- Entregas: qué llegó y qué falta (PDF para mirar, Excel para trabajar) ----
 
-  const ESTADO_ENT = { sin: 'Sin entregas', parcial: 'Entrega parcial', completa: 'Entregada' };
   const todosRemitos = () => [].concat(...Object.values(remitosOC));
   // Las OC de una obra que esperan entregas (las mismas que lista Remitos): las
   // anuladas, sólo si ya tienen remitos.
@@ -667,26 +565,13 @@
     (o.estado !== 'anulada' || (remitosOC[o.nro] || []).length)).map(o => o.h);
   const esperaEntrega = o => (o.h.items || []).length && (!CERRADA.includes(o.estado) || (remitosOC[o.nro] || []).length);
 
-  function tarjetaEntrega(e, titulo, sub) {
-    const w = e.estado === 'sin' ? 0 : Math.max(4, Math.min(100, e.pct));
-    return `<div class="ar-ent ar-ent--${e.estado}">
-      <button type="button" class="ar-ent-ver" data-ent="pdf" title="Ver en PDF qué llegó y qué falta">
-        <span class="ar-ent-tx"><b>${esc(titulo)}</b><small>${esc(sub)}</small></span>
-        <span class="ar-ent-bar"><i style="width:${w}%"></i></span>
-        <span class="ar-ent-cta">${icSvg('eye')}Ver</span>
-      </button>
-      <button type="button" class="ar-ent-xls" data-ent="xls" title="Descargar la planilla Excel">${icSvg('sheet')}Excel</button>
-    </div>`;
-  }
+  // `de`: de qué son los botones, de la OC abierta o de la obra de la carpeta.
+  const botonesEntrega = de => `<button type="button" class="ar-lk" data-ent="pdf" data-de="${de}" title="Ver en PDF qué llegó y qué falta">Ver</button><button type="button" class="ar-lk" data-ent="xls" data-de="${de}" title="Descargar la planilla Excel">Excel</button>`;
 
-  function entregaOC(o) {
-    if (!esperaEntrega(o) || typeof calcEntrega !== 'function') return '';
-    const e = calcEntrega(o.h, remitosOC[o.nro] || []);
+  function textoEntrega(e) {
     const n = e.pedido.length, ok = e.pedido.filter((p, i) => e.recibido[i] >= p).length;
-    const sub = e.estado === 'completa' ? `Llegó todo · ${plural(e.remitos.length, 'remito', 'remitos')}`
-      : e.estado === 'sin' ? `Todavía no llegó nada (${plural(n, 'renglón', 'renglones')})`
-      : `Faltan ${n - ok} de ${plural(n, 'renglón', 'renglones')} · ${plural(e.remitos.length, 'remito', 'remitos')}`;
-    return `<div class="ar-lbl">Entrega</div>` + tarjetaEntrega(e, `${ESTADO_ENT[e.estado]} · ${e.pct}%`, sub);
+    return e.estado === 'completa' ? 'Llegó todo' : e.estado === 'sin' ? 'Todavía no llegó nada'
+      : `Llegó el ${e.pct}% · ${n - ok === 1 ? 'falta' : 'faltan'} ${n - ok} de ${plural(n, 'renglón', 'renglones')}`;
   }
 
   function entregaObra(f) {
@@ -697,18 +582,14 @@
     const ped = es.reduce((s, e) => s + e.impPedido, 0), rec = es.reduce((s, e) => s + e.impRecib, 0);
     const pct = ped > 0 ? Math.round(rec / ped * 100) : Math.round(es.reduce((s, e) => s + e.pct, 0) / es.length);
     const pend = es.filter(e => e.estado !== 'completa').length;
-    const estado = !pend ? 'completa' : es.some(e => e.estado !== 'sin') ? 'parcial' : 'sin';
-    return tarjetaEntrega({ estado, pct }, `Control de entregas · ${pct}%`,
-      pend ? `${pend} de ${plural(lista.length, 'OC', 'OC')} ${pend === 1 ? 'espera' : 'esperan'} material` : `Las ${plural(lista.length, 'OC', 'OC')} están entregadas`);
+    return `<div class="ar-ent"><span class="ar-r-tx"><b>Control de entregas · ${pct}%</b><small>${pend ? `${pend} de ${plural(lista.length, 'OC', 'OC')} ${pend === 1 ? 'espera' : 'esperan'} material` : lista.length === 1 ? 'La OC está entregada' : `Las ${lista.length} OC están entregadas`}</small></span>${botonesEntrega('obra')}</div>`;
   }
 
   // El PDF se arma con lo que ya está cargado (no baja nada de Drive) y se
   // abre en el visor; el Excel se descarga.
-  async function verEntrega(tipo) {
-    const o = st.oc && ocs.get(st.oc);
-    const cur = document.querySelector('.ar-fd[aria-current="true"]');
-    const f = st.f || (cur ? cur.dataset.f : '');
-    if (!o && !f) return;
+  async function verEntrega(tipo, de) {
+    const o = de === 'oc' && ocs.get(vista.oc), f = vista.f;
+    if (!o && (de === 'oc' || !f)) return;
     try {
       if (tipo === 'pdf') {
         const nombre = o ? nombreEntregasPdf.oc(o.h) : nombreEntregasPdf.obra(f);
@@ -729,44 +610,55 @@
     }
   }
 
+  // Un renglón de la lista de control: tilde, título, lo que hay y la acción.
+  const filaCk = (ok, titulo, cuerpo, acc) => `<div class="ar-ck"><i class="${ok ? 'ok' : ''}" aria-hidden="true">${ok ? icSvg('checkSm') : ''}</i><div class="ar-ck-tx"><b>${titulo}</b>${cuerpo}</div>${acc || ''}</div>`;
+  const notaCk = t => `<small>${esc(t)}</small>`;
+  // Cómo se nombra un archivo debajo de su tipo: sin extensión ni lo que ya dice el título.
+  const nombreCorto = (a, o) => a.tipo === 'oc' ? 'N° ' + o.nro
+    : String(a.nombre || 'Archivo').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/^(Presupuesto|Factura|Remito) - /, '');
+
   function nivel3(id) {
     const o = ocs.get(id);
     const c = o.folder && _carpetas.get(o.folder);
     const listada = !o.folder || (c && (c.files || c.error));
-    let h = '';
-    DOCS.forEach(([t, n]) => {
-      const ds = docsDe(o, t);
-      if (ds.length) { h += ds.map(a => itemHtml(a)).join(''); return; }
-      if (t === 'oc') {
-        if (SIN_PDF.includes(o.estado)) h += `<div class="ar-falta ar-falta--info">${icSvg('info')}La OC no tiene PDF: está ${esc(o.estado)}.</div>`;
-        else h += `<div class="ar-falta ar-falta--info">${icSvg('info')}${o.folder ? 'El PDF de la OC no está en su carpeta de Drive.' : 'La OC no tiene respaldo en Drive.'}</div>`;
-      }
-      else if (t === 'presupuesto') h += listada
-        ? `<button type="button" class="ar-falta" data-subir="presupuesto">${icSvg('plus')}Sin presupuesto<b>Subir</b></button>`
-        : `<div class="ar-falta ar-falta--info">${icSvg('search')}Buscando el presupuesto en Drive…</div>`;
-      else if (!CERRADA.includes(o.estado))
-        h += `<button type="button" class="ar-falta" data-subir="${t}">${icSvg('plus')}Falta ${n.toLowerCase()}<b>Cargar</b></button>`;
-    });
-    h += o.docs.filter(a => !a.noEsta && !DOCS.some(([t]) => t === a.tipo)).map(a => itemHtml(a)).join('');
+    const TITULO = { oc: ['Orden de compra', 'Orden de compra'], presupuesto: ['Presupuesto', 'Presupuestos'], factura: ['Factura', 'Facturas'], remito: ['Remito', 'Remitos'], otro: ['Otro archivo', 'Otros archivos'] };
+    const archivos = ds => ds.map(a => a.sinArchivo
+      ? `<div class="ar-ck-f ar-ck-f--sin"><span>${esc(nombreCorto(a, o))}</span><small>sin foto</small></div>`
+      : `<button type="button" class="ar-ck-f" data-id="${esc(a.id)}" title="${esc([a.nombre, a.por].filter(Boolean).join(' · '))}"><span>${esc(nombreCorto(a, o))}</span><small>${diaMes(a.ts)}</small></button>`).join('');
+    const cargar = t => `<button type="button" class="ar-lk" data-subir="${t}">Cargar</button>`;
+    let h = DOCS.map(([t]) => {
+      const ds = docsDe(o, t), titulo = TITULO[t][ds.length > 1 ? 1 : 0];
+      if (ds.length) return filaCk(true, titulo, archivos(ds));
+      if (t === 'oc') return filaCk(false, titulo, notaCk(SIN_PDF.includes(o.estado) ? 'Sin PDF: está ' + o.estado
+        : o.folder ? 'El PDF no está en su carpeta de Drive' : 'Sin respaldo en Drive'));
+      if (t === 'presupuesto') return listada ? filaCk(false, titulo, notaCk('Sin presupuesto'), cargar(t)) : filaCk(false, titulo, notaCk('Buscándolo en Drive…'));
+      // Una OC anulada o sin emitir no espera factura ni remito.
+      return CERRADA.includes(o.estado) ? '' : filaCk(false, titulo, notaCk('Falta'), cargar(t));
+    }).join('');
+    const resto = o.docs.filter(a => !a.noEsta && !DOCS.some(([t]) => t === a.tipo));
+    if (resto.length) h += filaCk(true, TITULO.otro[resto.length > 1 ? 1 : 0], archivos(resto));
+    if (esperaEntrega(o) && typeof calcEntrega === 'function') {
+      const e = calcEntrega(o.h, remitosOC[o.nro] || []);
+      h += filaCk(e.estado === 'completa', 'Entrega', notaCk(textoEntrega(e)), botonesEntrega('oc'));
+    }
     // Lo de la carpeta compartida que no se sabe de qué OC es: plegado y fuera
     // de la lista, con la opción de asignarlo.
     const ext = o.extras && o.extras.length ? `<details class="ar-sinasig">
         <summary>${icSvg('info')}${plural(o.extras.length, 'archivo', 'archivos')} de la carpeta de Drive sin OC asignada</summary>
         <p class="ar-nota">La carpeta «${esc(fechaCarpeta(o))} | ${esc(o.prov || 'Sin proveedor')}» la comparte con ${o.compartida.length === 1 ? 'la OC' : 'las OC'} ${esc(o.compartida.join(', '))} y no se sabe de cuál es cada uno. Si alguno es de esta OC, asignáselo: pasa a su lista y deja de aparecer en las otras.</p>
-        <div class="ar-rows">${o.extras.map(a => itemHtml(a, false, true)).join('')}</div>
+        <div class="ar-rows">${o.extras.map(a => `<div class="ar-item">
+          <button type="button" class="ar-ck-f" data-id="${esc(a.id)}"><span>${esc(a.nombre)}</span><small>${diaMes(a.ts)}</small></button>
+          <button type="button" class="ar-lk" data-asignar="${esc(a.id)}">Es de esta OC</button></div>`).join('')}</div>
       </details>` : '';
-    const extra = [o.h.fecha || fecha(o.ts), montoOC(o), o.h.responsable && o.h.responsable.nombre ? 'emitió ' + o.h.responsable.nombre : ''].filter(Boolean).join(' · ');
-    const nArch = archivosDe(o).length;
-    const peso = archivosDe(o).reduce((s, a) => s + (Number(a.size) || 0), 0);
-    return `<div class="ar-fh"><h2>OC ${esc(o.nro)}${etiquetaEstado(o)}${etiquetaAutorizacion(o)}</h2>
-        <p><b>${esc(o.prov || 'Sin proveedor')}</b> · ${esc(o.obra || 'Sin obra')}</p>
-        <p>${esc(extra)}</p>
-        <div class="ar-acts"><button type="button" class="ar-act" data-ficha="1">${icSvg('eye')}Ver ficha</button>
-          <button type="button" class="ar-act ar-act--pri" data-subir="elegir">${icSvg('plus')}Cargar archivo</button>
-          ${o.folder ? `<a class="ar-act" href="https://drive.google.com/drive/folders/${esc(o.folder)}" target="_blank" rel="noopener">${icSvg('drive')}Carpeta en Drive</a>` : ''}</div></div>
-      <div class="ar-lbl">${plural(nArch, 'archivo', 'archivos')}<i>${peso ? fmtPeso(peso) : ''}</i></div>
+    const est = o.estado === 'pendiente' ? etiquetaAutorizacion(o) : etiquetaEstado(o);
+    const emitio = o.h.responsable && o.h.responsable.nombre;
+    return `<div class="ar-oh"><h2>${esc(o.prov || 'Sin proveedor')}</h2><button type="button" class="ar-lk" data-ficha="1">Ver ficha</button>
+        <p>OC ${esc(o.nro)} · ${esc(o.obra || 'Sin obra')}</p>
+        <p>${esc([o.h.fecha || fecha(o.ts), montoOC(o), emitio && 'emitió ' + emitio].filter(Boolean).join(' · '))}</p>${est ? `<p>${est}</p>` : ''}</div>
       <div class="ar-rows">${h}</div>
-      ${entregaOC(o)}${cotizacionOC(o)}${ext}
+      <div class="ar-pie"><button type="button" class="ar-lk" data-subir="elegir">${icSvg('plus')}Agregar otro archivo</button>
+        ${o.folder ? `<a class="ar-lk" href="https://drive.google.com/drive/folders/${esc(o.folder)}" target="_blank" rel="noopener">${icSvg('drive')}Carpeta en Drive</a>` : ''}</div>
+      ${cotizacionOC(o)}${ext}
       ${c && c.error ? `<p class="ar-nota">No se pudo mirar la carpeta en Drive: el PDF y el presupuesto pueden estar y no figurar.</p>` : ''}`;
   }
 
@@ -774,7 +666,7 @@
   // La misma del Historial (js/fichaOC.js), también para las pendientes: muestra
   // lo cargado, sin PDF.
   function abrirFicha() {
-    const o = ocs.get(st.oc);
+    const o = ocs.get(vista.oc);
     if (!o) return;
     const data = ocDataFromRecord(o.h);
     const resp = o.h.responsable && o.h.responsable.nombre ? `<span class="foc-chip">${esc(o.h.responsable.nombre)}</span>` : '';
@@ -807,7 +699,7 @@
     const grupos = [['prov', 'Proveedores'], ['obra', 'Obras']]
       .map(([v, n]) => [v, n, carpetas(v).filter(([k]) => !k.startsWith('Sin ') && hay(k.toLowerCase()))])
       .filter(([, , l]) => l.length);
-    const res = [];
+    let res = [];
     ocs.forEach(o => {
       const base = textoOC(o);
       if (hay(base)) { res.push({ o, files: [], arts: [] }); return; }
@@ -815,6 +707,7 @@
       const arts = articulosDe(o).filter(d => hay(base + ' ' + d.toLowerCase()));
       if (files.length || arts.length) res.push({ o, files, arts });
     });
+    if (st.inc) res = res.filter(r => incompleta(r.o));
     res.sort((a, b) => b.o.ts - a.o.ts);
     if (!res.length && !grupos.length) {
       $('ar-res').innerHTML = `<div class="ar-vacio">${icSvg('search')}<span>No hay nada que coincida.</span></div>`;
@@ -832,22 +725,16 @@
         <span class="ar-r-n">${resaltar(o.nro, t0)}</span>
         <span class="ar-r-tx"><b>${resaltar(o.prov || '—', t0)}</b>
           <small>${det.length ? det.join(', ') : esc(camino) + (o.obra && st.v !== 'obra' ? ' · ' + resaltar(o.obra, t0) : '')}</small></span>
-        ${dots(o)}${icSvg('chevron', 'ar-chev')}</button>`;
+        ${aviso(o)}${icSvg('chevron', 'ar-chev')}</button>`;
     }).join('') + `</div>` : '') +
       (res.length > limite ? `<button type="button" class="ar-mas" id="ar-mas">Ver ${Math.min(PAGINA, res.length - limite)} más</button>` : '');
   }
 
-  function pintarUso() {
-    let n = 0;
-    ocs.forEach(o => { n += archivosDe(o).length; });
-    $('ar-uso').textContent = `${plural(ocs.size, 'OC', 'OC')} · ${plural(n, 'archivo', 'archivos')}`;
-  }
-
-  // ---- Subir a la OC abierta ----
+  // ---- Asignar y borrar ----
   // Un archivo de la carpeta compartida pasa a ser de la OC abierta: se anota
   // como adjunto, igual que lo que se sube desde acá.
   async function asignar(id) {
-    const o = ocs.get(st.oc), a = docsReg.get(id);
+    const o = ocs.get(vista.oc), a = docsReg.get(id);
     if (!o || !a || !a.fileId) return;
     const registro = { tipo: tipoPorNombre(a.nombre) === 'factura' ? 'factura' : 'otro', nombre: a.nombre,
       ts: a.ts || Date.now(), por: nombreUsuario, fileId: a.fileId, folderId: a.folderId || o.folder };
@@ -860,8 +747,56 @@
     }
     o.h.adjuntos = o.h.adjuntos || {};
     o.h.adjuntos['local_' + Date.now()] = registro;
-    armar(); pintarUso(); pintar(true);
+    armar(); pintar(true);
     toast('Listo: el archivo quedó en la OC ' + o.nro + '.', 'success');
+  }
+
+  // Se borra desde el visor. No el PDF de la OC (es su respaldo), ni lo cotizado
+  // (es de Cotizaciones), ni lo de la carpeta compartida que puede ser de otra OC.
+  const borrable = d => !!d && !d.generar && !d.sinArchivo && d.tipo !== 'oc' && d.tipo !== 'cotizado' &&
+    !!(d.esFuente || d.adjKey || d.remKey || (d.deDrive && ocs.get(d.ocId) && ocs.get(d.ocId).docs.includes(d)));
+
+  // El archivo va a la papelera de Drive (30 días para recuperarlo) y la OC deja
+  // de nombrarlo. De un remito se borra sólo la foto: las cantidades siguen.
+  async function borrar(d) {
+    const o = ocs.get(d.ocId);
+    if (!o || !borrable(d)) return;
+    const ok = await showConfirm('Borrar archivo', `¿Borrar "${d.nombre}"?\n\n` + (d.remKey
+      ? `Es la foto del remito ${d.nroRem || ''}: el remito y lo que llegó siguen cargados. Para borrar el remito entero, entrá en Remitos.`
+      : `Es de la OC ${o.nro}: la OC sigue, pero sin este archivo.`) + '\n\nQueda 30 días en la papelera de Drive.',
+      { boton: 'Borrar', tono: 'del', icono: 'trash' });
+    if (!ok) return;
+    try {
+      // El adjunto cargado en esta visita tiene una clave local: la verdadera se pide.
+      let clave = d.adjKey;
+      if (clave && clave.startsWith('local_')) {
+        const r = await fetch(`${FIREBASE_CONFIG.databaseURL}/historial/${o.key}/adjuntos.json`);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const x = Object.entries((await r.json()) || {}).find(([, a]) => a && (d.fileId ? a.fileId === d.fileId : a.nombre === d.nombre && a.ts === d.ts));
+        clave = x ? x[0] : '';
+      }
+      // Los de antes guardan sólo el nombre y la carpeta: el id se busca. Si otra OC u otro
+      // remito nombran el mismo archivo, acá sólo se lo suelta.
+      const fid = d.fileId || (d.folderId ? await findFileInFolder(d.folderId, d.nombre) : null);
+      const deOtro = fid && [...ocs.values()].some(x => [...x.docs, ...(x.cotDocs || [])].some(y => y !== d && y.fileId === fid && !y.deDrive));
+      if (fid && !deOtro) await trashDriveFile(fid);
+      if (d.esFuente) { await patchHistorialEntry(o.key, { fuenteUrl: null }); delete o.h.fuenteUrl; }
+      if (d.adjKey) {
+        if (clave) await patchHistorialEntry(o.key, { ['adjuntos/' + clave]: null });
+        delete o.h.adjuntos[d.adjKey];
+      }
+      if (d.remKey) {
+        await patchRemito(d.remKey, { drive: null });
+        const r = (remitosOC[o.nro] || []).find(x => x.key === d.remKey);
+        if (r) delete r.drive;
+      }
+      _carpetas.forEach(c => { if (c.files && !deOtro) c.files = c.files.filter(f => f.id !== fid); });
+      armar(); pintar(true);
+      toast('Archivo borrado.', 'success');
+    } catch (e) {
+      console.error('borrar:', e);
+      toast('No se pudo borrar el archivo. Revisá la conexión y probá de nuevo.', 'error');
+    }
   }
 
   // ---- Cargar en la OC abierta ----
@@ -909,8 +844,10 @@
   });
 
   function abrirCarga(tipo, file) {
-    const o = ocs.get(st.oc);
+    const o = ocs.get(vista.oc);
     if (!o || carga) return;
+    // Abierta sola por ser la primera: queda elegida, así sigue a la vista después de cargar.
+    if (!st.oc) { st.f = vista.f; st.oc = o.id; history.replaceState({ archivo: 1 }, '', url(st)); }
     const e = calcEntrega(o.h, remitosOC[o.nro] || []);
     carga = {
       oc: o.id, tipo: tipo && !tipoCerrado(o, tipo) ? tipo : '', file: null, url: null,
@@ -961,10 +898,10 @@
 
     const a = c.file;
     if (a) {
-      const [cls, txt] = tile({ mime: a.type, nombre: a.name });
+      const txt = tile({ mime: a.type, nombre: a.name });
       $('ac-arch').innerHTML = `<div class="ac-file">
           ${c.url ? `<img class="ac-prev" src="${c.url}" alt="">` : ''}
-          <div class="ac-file-r">${c.url ? '' : `<span class="ar-tile ar-tile--${cls}">${txt}</span>`}
+          <div class="ac-file-r">${c.url ? '' : `<span class="ar-tile">${txt}</span>`}
             <span class="ac-file-n"><b>${esc(a.name)}</b><small>${fmtPeso(a.size)}</small></span>
             <button type="button" class="ac-mini" data-cfile="1">Cambiar</button></div></div>`;
     } else {
@@ -1189,7 +1126,7 @@
       c.guardando = false;
       cerrarCarga();
       if (o.folder) _carpetas.delete(o.folder);
-      armar(); pintarUso(); pintar(true);
+      armar(); pintar(true);
       toast(msj, 'success');
     } catch (e) {
       console.error('guardarCarga:', e);
@@ -1455,6 +1392,7 @@
       <div class="vis-hd">
         ${tipo ? `<span class="vis-tipo vis-tipo--${esc(d.tipo)}">${esc(tipo)}</span>` : ''}
         <div class="vis-t"><b>${esc(d.nombre)}</b><span>${esc(cuenta)}</span></div>
+        ${borrable(d) ? `<button type="button" class="vis-b" data-a="del" title="Borrar" aria-label="Borrar">${icSvg('trash')}</button>` : ''}
         <button type="button" class="vis-b hidden" data-a="print" title="Imprimir" aria-label="Imprimir">${icSvg('print')}</button>
         <button type="button" class="vis-b hidden" data-a="share" title="Compartir" aria-label="Compartir">${icSvg('share')}</button>
         <button type="button" class="vis-b hidden" data-a="down" title="Descargar" aria-label="Descargar"><svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
@@ -1480,6 +1418,8 @@
 
     const $t = el.querySelector('.vis-t'), $c = el.querySelector('.vis-c');
     el.querySelector('[data-a="x"]').onclick = () => cerrarVisor();
+    const bDel = el.querySelector('[data-a="del"]');
+    if (bDel) bDel.onclick = () => { cerrarVisor(); borrar(d); };
     const bDrive = el.querySelector('[data-a="drive"]');
     try {
       let x;
@@ -1593,8 +1533,17 @@
 
   // ---- Arranque ----
 
+  const barra = barraLetras($('ar-abc'), { caja: $('ar-c1'), ancho, elegido: '.ar-fd[aria-current="true"]' });
+
   async function iniciar() {
     $('ar-ic-search').innerHTML = icSvg('search');
+    $('btn-back').addEventListener('click', () => {
+      // En la compu los tres niveles están a la vista: no hay nada que cerrar.
+      if (ancho.matches) vimecoVolver('menu.html');
+      else if (st.oc) ir({ oc: '' });
+      else if (st.f) ir({ f: '', oc: '' });
+      else vimecoVolver('menu.html');
+    });
 
     if (!(await puedeVer())) {
       estado(`${icSvg('lock')}<span>Archivo es para quien tiene el permiso. Pedíselo a quien administra el sistema.</span>`);
@@ -1621,7 +1570,7 @@
     leerUrl();
     $('ar-estado').classList.add('hidden');
     $('ar-cuerpo').classList.remove('hidden');
-    pintarUso();
+
     pintar();
     anotarFuentesViejas().catch(e => console.warn('anotarFuentesViejas:', e));
 
@@ -1632,55 +1581,26 @@
       const o = ocs.get(st.oc);
       ir({ v: b.dataset.dim, f: o ? claveOC(o, b.dataset.dim) : '', oc: o ? st.oc : '' });
     });
-    $('ar-crumbs').addEventListener('click', e => {
-      const b = e.target.closest('[data-nav]'); if (!b) return;
-      ir(b.dataset.nav === 'raiz' ? { f: '', oc: '' } : { oc: '' });
-    });
+    $('ar-cuerpo').addEventListener('change', e => { if (e.target.id === 'ar-ord') { st.orden = e.target.value; pintar(true); } });
     $('ar-cuerpo').addEventListener('click', e => {
-      const t = e.target.closest('button, a'); if (!t) return;
+      const t = e.target.closest('button, a'); if (!t || t.closest('#ar-abc')) return;
       const d = t.dataset;
       if (d.id) abrirArchivo(docsReg.get(d.id));
       else if (d.f) ir({ f: d.f, oc: '' });
-      else if (d.oc) {
-        // En la compu la carpeta de la columna 1 puede estar abierta sin estar en la URL.
-        const cur = document.querySelector('.ar-fd[aria-current="true"]');
-        ir({ f: st.f || (cur ? cur.dataset.f : ''), oc: d.oc, orden: st.orden });
-      }
+      // En la compu la carpeta de la columna 1 puede estar abierta sin estar en la URL.
+      else if (d.oc) ir({ f: st.f || vista.f, oc: d.oc, orden: st.orden });
       else if (d.irOc) { const o = ocs.get(d.irOc); $('ar-q').value = ''; ir({ f: claveOC(o, st.v), oc: o.id }); }
       else if (d.irF) { $('ar-q').value = ''; ir({ v: d.irV, f: d.irF, oc: '' }); }
-      else if (d.letra) irALetra(d.letra);
-      else if (d.orden) { st.orden = d.orden; pintar(); }
-      else if ('inc' in d) { st.inc = !st.inc; pintar(); }
+      else if (t.id === 'ar-inc') { st.inc = !st.inc; limite = PAGINA; pintar(true); }
       else if (d.ficha) abrirFicha();
       else if (d.subir) abrirCarga(d.subir === 'elegir' ? '' : d.subir);
-      else if (d.ent) verEntrega(d.ent);
+      else if (d.ent) verEntrega(d.ent, d.de);
       else if ('cotPdf' in d) verCotizacion();
       else if (d.asignar) asignar(d.asignar);
-      else if (t.id === 'ar-mas') { limite += PAGINA; pintar(); }
+      else if (t.id === 'ar-mas') { limite += PAGINA; pintar(true); }
     });
-    // Arrastrar por la barra de letras (dedo o mouse) recorre la lista.
-    $('ar-c1').addEventListener('pointerdown', e => {
-      const el = e.target.closest('.ar-abc'); if (!el || !abc) return;
-      e.preventDefault();
-      el.setPointerCapture(e.pointerId);
-      el.classList.add('arrastra');
-      // El tamaño en pantalla puede no ser el de CSS (zoom en monitores grandes).
-      const mover = ev => { const r = el.getBoundingClientRect(); abc.sc.set(desplDeY((ev.clientY - r.top) * abc.H / r.height)); seguirAbc(); };
-      const letra = e.target.closest('[data-letra]');
-      if (letra) irALetra(letra.dataset.letra); else mover(e);
-      const fin = () => {
-        el.classList.remove('arrastra');
-        el.removeEventListener('pointermove', mover); el.removeEventListener('pointerup', fin); el.removeEventListener('pointercancel', fin);
-      };
-      el.addEventListener('pointermove', mover);
-      el.addEventListener('pointerup', fin);
-      el.addEventListener('pointercancel', fin);
-    });
-    const alDesplazar = () => requestAnimationFrame(seguirAbc);
-    $('ar-c1').addEventListener('scroll', alDesplazar, { passive: true });
-    window.addEventListener('scroll', alDesplazar, { passive: true });
-    window.addEventListener('resize', () => armarAbc());
-    if (document.fonts) document.fonts.ready.then(() => armarAbc());
+    if (document.fonts) document.fonts.ready.then(() => barra.armar());
+
     // Hoja de carga: botones, campos del remito y archivos (elegidos o soltados).
     $('ar-carga').addEventListener('click', e => {
       const t = e.target.closest('button');
@@ -1731,14 +1651,14 @@
     // En la compu, un archivo soltado sobre la OC abierta abre la hoja con él.
     const c3 = $('ar-c3');
     $('ar-cols').addEventListener('dragover', e => {
-      if (!st.oc || carga || !traeArchivos(e)) return;
+      if (!ocs.has(vista.oc) || carga || !traeArchivos(e)) return;
       e.preventDefault();
       c3.classList.add('ar-soltar');
     });
     $('ar-cols').addEventListener('dragleave', e => { if (!$('ar-cols').contains(e.relatedTarget)) c3.classList.remove('ar-soltar'); });
     $('ar-cols').addEventListener('drop', e => {
       c3.classList.remove('ar-soltar');
-      if (!st.oc || carga || !traeArchivos(e)) return;
+      if (!ocs.has(vista.oc) || carga || !traeArchivos(e)) return;
       e.preventDefault();
       const f = e.dataTransfer.files[0];
       if (f) abrirCarga(tipoSugerido(f.name), f);

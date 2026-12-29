@@ -1922,7 +1922,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('hdr-obra').textContent = obraNombre;
   $('po-obra').textContent  = obraNombre;
   // Un jefe con una sola obra entra directo: volver lo lleva al menú
-  $('btn-back').addEventListener('click', () => { window.location.href = params.get('unica') ? 'menu.html' : 'personal.html'; });
+  $('btn-back').addEventListener('click', () => { vimecoVolver(params.get('unica') ? 'menu.html' : 'personal.html'); });
   $('cal-prev').addEventListener('click', () => { currentQuincena = prevQuincena(currentQuincena); showQuincena(); });
   $('cal-next').addEventListener('click', () => { currentQuincena = nextQuincena(currentQuincena); showQuincena(); });
 

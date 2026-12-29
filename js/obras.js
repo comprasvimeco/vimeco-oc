@@ -752,7 +752,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.vimecoCambiosSinGuardar = hayCambios;   // el doble toque a la flecha no se saltea la pregunta
   $('btn-back').addEventListener('click', () => {
     if (!MQ_ANCHA.matches && document.body.classList.contains('ob-open')) { history.back(); return; }
-    window.location.href = 'administracion.html';
+    vimecoVolver('administracion.html');
   });
   // Atrás en el teléfono: de la ficha a la lista (preguntando si hay cambios).
   window.addEventListener('popstate', async () => {

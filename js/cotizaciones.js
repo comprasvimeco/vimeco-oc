@@ -617,7 +617,7 @@ function enlazar() {
 
   $('btn-back').addEventListener('click', () => {
     if (!$('vista-det').classList.contains('hidden')) { if (S.empujado) history.back(); else volverALista(); }
-    else window.location.href = 'compras.html';
+    else vimecoVolver('compras.html');
   });
   window.addEventListener('popstate', () => {
     const id = new URLSearchParams(location.search).get('c');

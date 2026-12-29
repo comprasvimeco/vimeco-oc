@@ -457,7 +457,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.vimecoCambiosSinGuardar = () => cambios() > 0;
   $('btn-back').addEventListener('click', async () => {
     if (cambios() && !(await descartar())) return;
-    window.location.href = 'administracion.html';
+    vimecoVolver('administracion.html');
   });
   window.addEventListener('beforeunload', e => { if (cambios()) e.preventDefault(); });
 

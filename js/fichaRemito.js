@@ -19,7 +19,7 @@ const _frFecha = d => {
 const _frUn = u => u ? `<span class="foc-un">${escHtml(u)}</span>` : '';
 const _FR_ESTADO = { sin: 'Sin entregas', parcial: 'Entrega parcial', completa: 'Entregada' };
 
-let _frActual = null;   // { r, onBorrar } del remito abierto
+let _frActual = null;   // { r, onBorrar, onEditar } del remito abierto
 
 function _frModal() {
   let m = document.getElementById('modal-ficha-rem');
@@ -44,6 +44,7 @@ function _frModal() {
     <div class="modal-body" id="frem-body"></div>
     <div class="modal-footer foc-foot">
       <div class="foc-foot-r">
+        <button class="foc-btn foc-btn--edit" id="frem-editar" title="Corregir número, fecha, cantidades o foto">${icSvg('edit')}Corregir</button>
         <button class="foc-btn foc-btn--pdf" id="frem-archivo" title="Abrir la foto del remito">${icSvg('file')}Ver archivo</button>
         <a class="foc-btn foc-btn--drive" id="frem-drive" target="_blank" rel="noopener" title="Abrir la carpeta de la OC en Drive">${icSvg('drive')}Carpeta</a>
       </div>
@@ -58,6 +59,9 @@ function _frModal() {
   m.querySelector('#frem-archivo').addEventListener('click', () => {
     if (_frActual) abrirArchivoDrive(_frActual.r.drive, 'la foto del remito');
   });
+  m.querySelector('#frem-editar').addEventListener('click', () => {
+    if (_frActual?.onEditar) _frActual.onEditar(_frActual.r.key);
+  });
   m.querySelector('#frem-borrar').addEventListener('click', () => {
     if (_frActual?.onBorrar) _frActual.onBorrar(_frActual.r.key);
   });
@@ -66,12 +70,12 @@ function _frModal() {
 
 // `oc` y `remitosDeOC` pueden faltar (OC que el usuario no ve): la ficha se
 // arma igual, sin la columna de lo pedido ni la sección de entrega.
-// `onBorrar(key)`, si viene, muestra el botón Borrar. `encima` la pone sobre
+// `onBorrar(key)` y `onEditar(key)`, si vienen, muestran los botones Borrar y Corregir. `encima` la pone sobre
 // otro modal abierto (la ficha de la OC en Reportes).
-function abrirFichaRemito(r, oc, remitosDeOC, { onBorrar, encima } = {}) {
+function abrirFichaRemito(r, oc, remitosDeOC, { onBorrar, onEditar, encima } = {}) {
   const modal = _frModal();
   modal.style.zIndex = encima ? '1000' : '';
-  _frActual = { r, onBorrar };
+  _frActual = { r, onBorrar, onEditar };
 
   document.getElementById('frem-nro').textContent = r.nro || '—';
   document.getElementById('frem-oc').textContent  = r.nroOC || '—';
@@ -145,6 +149,7 @@ function abrirFichaRemito(r, oc, remitosDeOC, { onBorrar, encima } = {}) {
       ${fichaRow('Fecha OC', oc?.fecha)}
       ${fichaRow('Recibió', r.recibidoPor?.nombre)}
       ${fichaRow('Cargado', cargado)}
+      ${fichaRow('Corregido', r.editado?.ts ? `${new Date(r.editado.ts).toLocaleDateString('es-AR')} · ${r.editado.nombre || ''}` : '')}
       ${fichaRow('Observaciones', r.observaciones)}
     </div>
     <div class="foc-sec">Ítems recibidos <span class="foc-cnt">${items.length}</span></div>
@@ -157,6 +162,7 @@ function abrirFichaRemito(r, oc, remitosDeOC, { onBorrar, encima } = {}) {
   const carpeta = document.getElementById('frem-drive');
   carpeta.classList.toggle('hidden', !d.url);
   if (d.url) carpeta.href = d.url; else carpeta.removeAttribute('href');
+  document.getElementById('frem-editar').classList.toggle('hidden', !onEditar);
   document.getElementById('frem-borrar').classList.toggle('hidden', !onBorrar);
 
   modal.classList.remove('hidden');

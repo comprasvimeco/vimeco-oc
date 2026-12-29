@@ -1,18 +1,16 @@
 /* ===================================================
-   VIMECO OC — Reportes → Obras y ficha de obra
+   VIMECO OC — Reportes: las obras
    reportesObras.js
 
-   Paso 3 del rediseño de Reportes (PLAN-SAAS.md → «Rediseño de Reportes»).
-   Usa lo de reportes.js (FIRMES, ars, money, esc, abrirFicha…) y el
-   presupuesto y plazo de js/presupuesto.js.
+   El análisis de cada obra (MOD), su tabla y las ventanas de un rubro y del
+   presupuesto. Usa lo de reportes.js y el presupuesto y plazo de
+   js/presupuesto.js.
 
-   - Obras: la torta con el reparto de lo comprado y una tarjeta por obra,
-     primero lo que necesita atención (presupuesto o rubro excedido → gasto
-     adelantado → en ritmo). El estado y la barra sólo salen si tiene presupuesto;
-     las obras sin compras ni presupuesto se juntan en una línea.
-   - Ficha: presupuesto contra plazo, proveedores, rubros contra su propio
-     presupuesto (el ritmo se mide sólo para la obra entera: cada rubro tiene su
-     momento), «Sin rubro» con un toque por OC y «Ver sus OC en Explorar».
+   - Una fila por obra: lo comprado en el período y, desde su inicio, cuánto del
+     presupuesto y del plazo lleva. Las que no tienen presupuesto (o están
+     inactivas) y compraron van aparte, en «Otras compras».
+   - Se abre una por vez: compras por mes, rubros contra su presupuesto y
+     proveedores. Con la obra ya elegida la curva está arriba: van sus últimas OC.
    - Cada obra va en la moneda de su presupuesto (sin presupuesto, en pesos):
      las OC en la otra moneda se pasan al dólar oficial de su fecha. Los totales
      de la empresa, en pesos. No se comparan rubros entre obras.
@@ -20,21 +18,12 @@
 
 let OBRAS = [];                 // /obras completas (con presupuesto, plazo y rubros)
 let OBRA_CANON = new Map();     // nombre normalizado → nombre en /obras
+let MOD = [];                   // el análisis de cada obra: las de /obras y las que sólo están en sus OC
 const RITMO_UMBRAL = 8;         // puntos de % gastado por encima del % de plazo = gasto adelantado
-const RECIENTE_DIAS = 30;       // una obra inactiva con compras en estos días sigue en la lista
-const SIN_RUBRO = '__sin';      // rubro elegido en la ficha: las OC sin rubro
-const OBRA_CATS = { arquitectura: { label: 'Arquitectura' }, vial: { label: 'Vial' }, oficina: { label: 'Oficina' } };   // las de obras.js
-
-const TABS = [['resumen', 'Resumen'], ['obras', voc('Centro.p')], ['explorar', 'Explorar']];
-const NAV = { tab: 'explorar', ficha: null, rsel: null };
-let TAB_INICIAL = 'explorar';
-let VER_INACTIVAS = false;
-let VER_SIN_COMPRAS = false;
-let OBRA_PIE = null;            // lo elegido en la torta: la clave de la obra, PIE_OTRAS o null
-const PIE_OTRAS = '__otras';
+const OTRAS_VER = 6;            // filas de «Otras compras» antes de «Ver todas»
 
 // Las OC guardan el NOMBRE de la obra: «Edificio  belgrano» y «Edificio Belgrano»
-// son la misma. Explorar agrupa por este nombre.
+// son la misma. Se agrupa por el nombre que tiene en /obras.
 function canonObra(nombre) { return OBRA_CANON.get(normObraNombre(nombre)) || nombre; }
 const obraPorKey = k => OBRAS.find(o => o.key === k) || null;
 const obraPorNombre = n => OBRAS.find(o => normObraNombre(o.nombre) === normObraNombre(n)) || null;
@@ -53,18 +42,13 @@ function enMoneda(oc, cur) {
 // ===================================================
 //  Análisis de una obra
 // ===================================================
-function analizarObra(o) {
-  const n = normObraNombre(o.nombre);
-  const ocs = FIRMES.filter(oc => normObraNombre(oc.obra) === n);
+// `ocs`: sus compras firmes.
+function analizarObra(o, ocs) {
   const ed = presEdicion(o);
   const pres = ed.total, cur = pres ? ed.moneda : 'ARS';
   const val = oc => enMoneda(oc, cur) || 0;
   const suma = l => l.reduce((s, oc) => s + val(oc), 0);
   const gast = suma(ocs);
-
-  const fin = finHoy();
-  const d30 = suma(ocs.filter(oc => (oc.timestamp || 0) >= fin - 30 * DIA));
-  const p30 = suma(ocs.filter(oc => (oc.timestamp || 0) >= fin - 60 * DIA && (oc.timestamp || 0) < fin - 30 * DIA));
 
   let pl = null;
   if (ed.n && ed.inicio) {
@@ -95,289 +79,118 @@ function analizarObra(o) {
   const gp = pres ? pct(gast, pres) : 0;
   const ritmo = pres && pl && pl.empezo ? gp - Math.min(pl.p, 100) : null;
 
-  const a = { o, ocs, cur, val, gast, d30, p30, pres, d30ars: sumARS(ocs.filter(oc => (oc.timestamp || 0) >= fin - 30 * DIA)), pl, gp, ritmo, rubros, conRubros: lista.length > 0,
+  return { o, ocs, cur, val, gast, pres, pl, gp, ritmo, rubros, conRubros: lista.length > 0,
     sinRubro, sinRubroG: suma(sinRubro), otrosPres: pres && repartido ? pres - repartido : 0 };
-  a.estado = estadoObra(a);
-  return a;
 }
 
-function estadoObra(a) {
-  if (!a.pres) return { cls: 'rx-off', txt: '', nivel: 0 };
-  if (a.gast > a.pres) return { cls: 'rx-bad', txt: 'Presupuesto excedido', nivel: 4 };
-  const exc = a.rubros.filter(r => r.p && r.g > r.p).length;
-  if (exc) return { cls: 'rx-bad', txt: exc === 1 ? '1 rubro excedido' : `${exc} rubros excedidos`, nivel: 3 };
-  if (a.ritmo !== null && a.ritmo > RITMO_UMBRAL) return { cls: 'rx-warn', txt: 'Gasto adelantado', nivel: 2 };
-  return { cls: 'rx-ok', txt: a.ritmo !== null ? 'En ritmo' : 'Dentro del presupuesto', nivel: 1 };
+// Se rehace al cargar y cuando cambia un rubro o un presupuesto; lo demás sólo filtra.
+function recalcular() {
+  const porK = new Map();
+  agrupar(FIRMES, obraKey, () => '').forEach(g => porK.set(g.key, FIRMES.filter(oc => obraKey(oc) === g.key)));
+  const vistas = new Set();
+  MOD = OBRAS.filter(o => !OBRAS_PRUEBA.has(normObraNombre(o.nombre))).map(o => {
+    const k = canonObra(o.nombre);
+    if (vistas.has(k)) return null;   // la misma cargada dos veces
+    vistas.add(k);
+    return { ...analizarObra(o, porK.get(k) || []), k, n: k };
+  }).filter(Boolean);
+  // Las OC sin obra, o de una que ya no está en /obras.
+  porK.forEach((l, k) => { if (!vistas.has(k)) MOD.push({ ...analizarObra({ nombre: obraLabel(k), activa: true }, l), k, n: obraLabel(k) }); });
+  SUBAS = subasDePrecio(FIRMES, { norm: normDesc, prov: PROV_KEY, ahora: Date.now(), aPesos: aPesosHoy });
 }
 
-const pctRubro = r => r.p ? pct(r.g, r.p) : null;
-function varTxt(a, b) {
-  const v = Math.round((a / b - 1) * 100);
-  return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '%';
-}
-
-// La frase de la tarjeta: lo primero que hay que saber de la obra.
+// ===================================================
+//  La tabla
+// ===================================================
+// Lo primero que hay que saber de la obra: { k: color, t }.
 function fraseObra(a) {
-  const m = v => money(v, a.cur);
-  if (!a.pres) {
-    if (!a.d30 && !a.p30) return 'Sin compras en los últimos 60 días.';
-    if (!a.p30) return 'Empezó a comprar en los últimos 30 días.';
-    if (!a.d30) return 'Sin compras en los últimos 30 días.';
-    const v = Math.round((a.d30 / a.p30 - 1) * 100);
-    if (Math.abs(v) < 10) return 'Compra parecido a los 30 días anteriores.';
-    return `Compró ${Math.abs(v)}% ${v > 0 ? 'más' : 'menos'} que los 30 días anteriores.`;
-  }
-  if (a.gast > a.pres) return `Se pasó ${m(a.gast - a.pres)} del presupuesto.`;
-  const conP = a.rubros.filter(r => r.p).sort((x, y) => y.g / y.p - x.g / x.p);
-  if (conP.length && conP[0].g > conP[0].p) return `${conP[0].n} al ${pctRubro(conP[0])}% de lo presupuestado.`;
-  if (a.ritmo !== null && a.ritmo > RITMO_UMBRAL) return `${a.gp}% del presupuesto con ${Math.min(a.pl.p, 100)}% del plazo.`;
-  if (conP.length && conP[0].g) return `${conP[0].n} al ${pctRubro(conP[0])}%; el resto, dentro de lo previsto.`;
-  return `${a.gp}% del presupuesto usado${a.pl && a.pl.empezo ? ` con ${Math.min(a.pl.p, 100)}% del plazo` : ''}.`;
+  if (!a.o.activa) return { k: 's', t: 'Inactiva' + (a.pres ? `, usó el ${a.gp}% del presupuesto` : '') };
+  if (!a.pres) return { k: 's', t: '' };
+  if (a.gast > a.pres) return { k: 'mal', t: 'Se pasó del presupuesto' };
+  const exc = a.rubros.filter(r => r.p && r.g > r.p).sort((x, y) => y.g / y.p - x.g / x.p);
+  if (exc.length > 1) return { k: 'mal', t: `${exc.length} rubros se pasaron` };
+  if (exc.length) return { k: 'mal', t: `${exc[0].n} se pasó ${pasado(exc[0]).replace('+', '')}` };
+  if (a.ritmo !== null && a.ritmo > RITMO_UMBRAL) return { k: 'ojo', t: 'Gasta más rápido que el plazo' };
+  return { k: 's', t: a.ritmo !== null ? 'En ritmo' : 'Dentro del presupuesto' };
 }
 
-function ritmoTexto(a) {
-  if (!a.pl) return 'Sin plazo cargado: se compara sólo contra el total.';
-  if (!a.pl.empezo) return `El plazo empieza el ${presDMA(a.pl.ini)}.`;
-  if (a.pl.p >= 100) return `El plazo terminó el ${presDMA(a.pl.fin)}, con el ${a.gp}% del presupuesto gastado.`;
-  if (a.ritmo > RITMO_UMBRAL) return `Va por arriba del ritmo: ${a.gp}% del presupuesto con ${a.pl.p}% del plazo.`;
-  if (a.ritmo < -15) return `Gastó menos de lo que lleva de plazo: ${a.gp}% del presupuesto con ${a.pl.p}% del plazo.`;
-  return `Gasto y plazo van parejos: ${a.gp}% del presupuesto con ${a.pl.p}% del plazo.`;
-}
+function pintarObras() {
+  const l = enPeriodo(), t = sumARS(l), go = new Map(agrupar(l, obraKey, () => '').map(g => [g.key, g]));
+  const O = EX.obra === null ? null : MOD.find(a => a.k === EX.obra);
+  const vis = MOD.filter(a => O ? a === O : (a.o.activa && a.pres) || go.has(a.k))
+    .sort((x, y) => (go.get(y.k)?.total || 0) - (go.get(x.k)?.total || 0) || x.n.localeCompare(y.n));
+  const con = vis.filter(a => a.o.activa && a.pres), sin = vis.filter(a => !con.includes(a));
+  const sinVer = EX.todos.otras || sin.length <= OTRAS_VER + 1 ? sin : sin.slice(0, OTRAS_VER);
 
-function ritmoBar(a) {
-  const col = a.gast > a.pres ? 'var(--rosa-fg)' : a.ritmo !== null && a.ritmo > RITMO_UMBRAL ? 'var(--rx-warn)' : 'var(--rx-bar)';
-  const marca = a.pl && a.pl.empezo ? Math.min(a.pl.p, 100) : null;
-  return `<div class="rx-track" role="img" aria-label="Gastado ${a.gp}%${marca !== null ? `, plazo ${marca}%` : ''}">
-    <i style="width:${Math.min(a.gp, 100)}%;background:${col}"></i>${marca !== null ? `<b style="left:calc(${marca}% - 1px)"></b>` : ''}</div>
-    <div class="rx-legend"><span>${a.gp}% gastado</span><span>${marca !== null ? `▏${marca}% del plazo` : a.pl ? `empieza el ${presDMA(a.pl.ini)}` : 'sin plazo'}</span></div>`;
-}
-
-const subObra = (o, a, largo) => {
-  const cat = OBRA_CATS[o.categoria]?.label || '';
-  const p = [cat, !o.activa && 'Inactiva'];
-  if (a.pl) p.push(largo ? `${a.pl.txt} · del ${presDMA(a.pl.ini)} al ${presDMA(a.pl.fin)}` : `${presDMA(a.pl.ini)} al ${presDMA(a.pl.fin)}`);
-  return p.filter(Boolean).map(esc).join(' · ');
-};
-
-// ===================================================
-//  Pestaña Obras
-// ===================================================
-function obrasVisibles() {
-  const desde = finHoy() - RECIENTE_DIAS * DIA;
-  const todas = OBRAS.filter(o => !OBRAS_PRUEBA.has(normObraNombre(o.nombre))).map(analizarObra);
-  const vis = todas.filter(a => a.o.activa || VER_INACTIVAS || a.ocs.some(oc => (oc.timestamp || 0) >= desde));
-  vis.sort((x, y) => y.estado.nivel - x.estado.nivel || y.d30ars - x.d30ars || x.o.nombre.localeCompare(y.o.nombre));
-  return { vis, ocultas: todas.length - vis.length, todas };
-}
-
-// La torta: todo lo comprado por obra, cada una con su color; pasando SERIES_MAX, «Otras».
-function pieInner() {
-  const g = agrupar(FIRMES, obraKey, (oc, k) => obraLabel(k)), total = g.reduce((s, x) => s + x.total, 0) || 1;
-  const filas = g.slice(0, SERIES_MAX).map(x => ({ key: x.key, n: x.label, v: x.total, c: colorDe(x.key) }));
-  if (g.length > SERIES_MAX) filas.push({ key: PIE_OTRAS, n: `Otras (${g.length - SERIES_MAX})`, v: g.slice(SERIES_MAX).reduce((s, x) => s + x.total, 0), c: 'var(--otros)' });
-  const sel = filas.find(f => f.key === OBRA_PIE) || null;
-  let ac = 0;
-  // Cada tramo es un arco de un círculo de perímetro 100; la separación es parte del arco.
-  const arcos = filas.map(f => {
-    const largo = f.v / total * 100, ini = ac;
-    ac += largo;
-    return `<circle class="rx-pie-a${sel && sel !== f ? ' rx-dim' : ''}" cx="21" cy="21" r="15.915" stroke="${f.c}"
-      stroke-dasharray="${Math.max(largo - .6, .3).toFixed(2)} 100" stroke-dashoffset="${(-ini).toFixed(2)}" data-pie="${esc(f.key)}"/>`;
-  }).join('');
-  return `<div class="rx-pie-w">
-      <div class="rx-pie">
-        <svg viewBox="0 0 42 42" role="img" aria-label="${esc(filas.map(f => `${f.n} ${pct(f.v, total)}%`).join(', '))}">${arcos}</svg>
-        <div class="rx-pie-c"><b>${esc(money(sel ? sel.v : total))}</b><span>${esc(sel ? sel.n : `${g.length} ${voc('centro.p')}`)}</span></div>
-      </div>
-    </div>
-    <div class="rx-pie-l">${filas.map(f => `<button type="button" class="rx-pie-r${sel === f ? ' sel' : ''}" data-pie="${esc(f.key)}" aria-pressed="${sel === f}">
-      <span class="rx-sw" style="background:${f.c}"></span><span class="rx-ell">${esc(f.n)}</span><span class="rx-num">${esc(money(f.v))}</span><small class="rx-num">${pct(f.v, total)}%</small></button>`).join('')}</div>`;
-}
-
-function renderObras() {
-  const { vis, ocultas } = obrasVisibles();
-  const hayPie = new Set(FIRMES.map(obraKey)).size > 1;
-
-  const tarjeta = a => {
-    const o = a.o;
-    return `<article class="rx-card rx-c6 rx-go" data-ficha="${esc(o.key)}" tabindex="0" role="link" aria-label="${esc(o.nombre)}${a.pres ? ': ' + esc(a.estado.txt) : ''}">
-      <div class="rx-row"><div class="rx-l"><h3 class="rx-h3o">${a.ocs.length ? swObra(o.nombre) : ''}${esc(o.nombre)}</h3><span class="rx-muted">${subObra(o, a)}</span></div>
-        ${a.pres ? `<span class="rx-pill ${a.estado.cls}">${esc(a.estado.txt)}</span>` : ''}</div>
-      ${a.pres ? `<div class="rx-row"><span class="rx-mid">${esc(money(a.gast, a.cur))}</span><span class="rx-muted">de ${esc(money(a.pres, a.cur))}</span></div>${ritmoBar(a)}
-        <div class="rx-frase">${esc(fraseObra(a))}</div>`
-        : `<span class="rx-mid">${esc(money(a.gast, a.cur))}</span>
-        <div class="rx-frase">${a.ocs.length ? `${esc(money(a.d30, a.cur))} en 30 días · ${plural(a.ocs.length, 'OC', 'OC')}` : 'Todavía no tiene compras.'}</div>`}
-    </article>`;
+  const fila = a => {
+    const f = fraseObra(a), abierta = EX.abierta === a.k, p = con.includes(a), g = go.get(a.k), queda = a.pres - a.gast;
+    const medio = p
+      ? `<span class="rx-gp"><span class="rx-s">Gastado</span>${barra(a.gp, a.gast > a.pres ? 'mal' : f.k === 'ojo' ? 'ojo' : '')}<b>${a.gp}%</b>${!a.pl ? '' : a.pl.empezo
+          ? `<span class="rx-s">Plazo</span>${barra(a.pl.p, 'pz')}<span class="rx-s">${Math.min(a.pl.p, 100)}%</span>`
+          : `<span class="rx-s">Plazo</span><span class="rx-s emp">empieza el ${presDMA(a.pl.ini)}</span>`}</span>
+        <span class="rx-q" data-r="${queda < 0 ? 'Se pasó' : 'Disponible'}"><b class="${queda < 0 ? 'rx-mal' : ''}">${queda < 0 ? '−' : ''}${esc(money(Math.abs(queda), a.cur))}</b><span class="rx-s">de ${esc(money(a.pres, a.cur))}</span></span>`
+      : `<span class="rx-s rx-ul">${g ? `${ocs(g.n)}, la última el ${dm(l.find(oc => obraKey(oc) === a.k).timestamp)}` : sinOCTxt}</span>`;
+    return `<div class="rx-des"><button type="button" class="rx-ob rx-ray${p ? '' : ' sim'}" style="--c:${colorDe(a.k)}" data-ob="${esc(a.k)}" aria-expanded="${abierta}">${FLECHA}
+        <span><b class="n">${esc(a.n)}</b>${f.t ? `<span class="e rx-${f.k}">${esc(f.t)}</span>` : ''}</span>
+        <span class="g">${esc(money(g?.total || 0))}<span class="rx-s">${pctTxt(g?.total || 0, t)} del total</span></span>${medio}</button>
+      ${abierta ? obraAbierta(a, f, g, !!O) : ''}</div>`;
   };
 
-  // Sin OC en toda la empresa no se junta nada: son la única forma de llegar a sus fichas.
-  const sinCompras = FIRMES.length ? vis.filter(a => !a.ocs.length && !a.pres) : [];
-  const conTarjeta = VER_SIN_COMPRAS ? vis : vis.filter(a => !sinCompras.includes(a));
-  const nombres = sinCompras.length > 3 ? `${sinCompras.length} ${voc('centro.p')}`
-    : sinCompras.map(a => a.o.nombre).join(', ').replace(/, ([^,]*)$/, ' y $1');
-
-  $('rx-app').innerHTML = `
-    ${hayPie ? `<section class="rx-card" aria-label="${esc(voc('Cómo se reparte entre los centros'))}">
-      <div class="rx-row"><h3>Cómo se reparte</h3><span class="rx-muted">todo lo comprado</span></div>
-      <div id="rx-pie" class="rx-pie-b">${pieInner()}</div>
-    </section>` : ''}
-    ${conTarjeta.length ? `<div class="rx-grid">${conTarjeta.map(tarjeta).join('')}</div>` : ''}
-    ${!vis.length ? `<div class="rx-card"><div class="rx-empty">${esc(voc('Todavía no hay centros cargados. Se dan de alta en Administración → Centros.'))}</div></div>` : ''}
-    ${sinCompras.length ? `<div class="rx-ctl"><span class="rx-foot">${esc(nombres)} todavía ${sinCompras.length === 1 ? 'no tiene' : 'no tienen'} compras.</span>
-      <button type="button" class="rx-mas" data-sincompras="1">${VER_SIN_COMPRAS ? 'Ocultar' : 'Ver'}</button></div>` : ''}
-    ${ocultas || VER_INACTIVAS ? `<button type="button" class="rx-mas" data-inactivas="1">${VER_INACTIVAS ? 'Ocultar las inactivas sin compras recientes' : `Ver también ${plural(ocultas, 'inactiva sin compras recientes', 'inactivas sin compras recientes')}`}</button>` : ''}`;
+  const sinPres = !con.length;   // sin presupuestos, esas dos columnas no tienen título
+  $('rx-to').textContent = voc(O ? 'El centro' : 'Centro.p');
+  $('rx-on').textContent = O || sinPres ? '' : `${con.length} con presupuesto${sin.length ? ` · ${sin.length} más con compras` : ''}`;
+  $('rx-obras').innerHTML = !vis.length ? `<p class="rx-s rx-nada2">${sinOCTxt}.</p>` : `<div class="rx-ob rx-enc"><span></span><span>${esc(voc('Centro'))}</span><span class="g">Comprado, ${esc(lapsoCorto())}</span>
+      <span>${sinPres ? '' : esc(voc('Desde el inicio del centro'))}</span><span class="rx-q">${sinPres ? '' : 'Disponible'}</span></div>
+    ${con.map(fila).join('')}${sin.length && con.length ? '<div class="rx-sep">Otras compras</div>' : ''}${sinVer.map(fila).join('')}
+    ${sinVer.length < sin.length ? `<div class="rx-ver"><button type="button" class="rx-lk" data-todos="otras">Ver las ${sin.length}</button></div>` : ''}`;
 }
 
-// ===================================================
-//  Ficha de obra
-// ===================================================
-const OC_PANEL = 30;   // OC en el panel del rubro antes de mandar a Explorar
+const lnBarra = (n, v, sub, p, cls = '') => `<span class="rx-fila"><span>${n}</span><span class="nw"><b>${v}</b> <span class="rx-s">${sub}</span></span></span>${p === null ? '' : barra(p, cls)}`;
+const ultimasOC = l => `<div><h3>Últimas OC</h3>${l.slice(0, 4).map(oc => `<button type="button" class="rx-ln rx-fila" data-oc="${esc(oc.nroOC)}"><span>${dm(oc.timestamp)} · ${esc(oc.proveedor?.nombre || 'Sin proveedor')}</span><b>${esc(money(oc.total, curOC(oc)))}</b></button>`).join('')}</div>`;
 
-function rubroDefault(a) {
-  const conP = a.rubros.filter(r => r.p).sort((x, y) => y.g / y.p - x.g / x.p);
-  return (conP[0] || [...a.rubros].sort((x, y) => y.g - x.g)[0] || {}).id || (a.sinRubro.length ? SIN_RUBRO : null);
-}
-
-function renderFicha() {
-  const o = obraPorKey(NAV.ficha);
-  if (!o) { irA({ ficha: null, rsel: null }, false); return; }
-  const a = analizarObra(o), m = v => esc(money(v, a.cur));
-  const hayRubros = a.rubros.length > 0 || (a.conRubros && a.sinRubro.length);
-  if (hayRubros && (!NAV.rsel || (NAV.rsel !== SIN_RUBRO && !a.rubros.some(r => r.id === NAV.rsel)) || (NAV.rsel === SIN_RUBRO && !a.sinRubro.length))) NAV.rsel = rubroDefault(a);
-  const tabNom = (TABS.find(t => t[0] === NAV.tab) || TABS[0])[1];
-
-  // Proveedores, en la moneda de la obra.
-  const prov = indiceProveedores(a.ocs), provs = new Map();
-  a.ocs.forEach(oc => {
-    const k = prov(oc);
-    if (!provs.has(k)) provs.set(k, { n: oc.proveedor?.nombre || 'Sin proveedor', g: 0 });
-    provs.get(k).g += a.val(oc);
-  });
-  const topProv = [...provs.values()].sort((x, y) => y.g - x.g);
-
-  const principal = a.pres ? `
-    <section class="rx-card rx-c8" aria-label="Presupuesto">
-      <div class="rx-row"><span class="rx-k">Presupuesto de compras</span><span class="rx-pill ${a.estado.cls}">${esc(a.estado.txt)}</span></div>
-      <div><span class="rx-big">${m(a.gast)}</span> <span class="rx-muted">de ${m(a.pres)}</span></div>
-      ${ritmoBar(a)}
-      <div>${esc(ritmoTexto(a))}</div>
-    </section>` : `
-    <section class="rx-card rx-c8" aria-label="Últimos 30 días">
-      <span class="rx-k">Últimos 30 días</span>
-      <div><span class="rx-big">${m(a.d30)}</span> ${a.p30 ? `<span class="rx-pill ${a.d30 > a.p30 ? 'rx-warn' : 'rx-ok'}">${varTxt(a.d30, a.p30)} vs. 30 días anteriores</span>` : ''}</div>
-      <div class="rx-muted">${a.ocs.length ? `En total, ${m(a.gast)} en ${plural(a.ocs.length, 'OC', 'OC')}.` : 'Todavía no tiene compras.'}</div>
-    </section>`;
-
-  const proveedores = `
-    <section class="rx-card rx-c4" aria-label="Proveedores">
-      <h3>Proveedores</h3>
-      ${topProv.length ? `<div class="rx-list">${topProv.slice(0, 6).map(p => `<div class="rx-row rx-li"><span class="rx-ell">${esc(p.n)}</span><span class="rx-num">${m(p.g)}</span></div>`).join('')}</div>
-        ${topProv.length > 6 ? `<span class="rx-muted">y ${plural(topProv.length - 6, 'proveedor más', 'proveedores más')}</span>` : ''}`
-        : '<div class="rx-empty">Todavía no tiene compras.</div>'}
-    </section>`;
-
-  let rubrosSec = '';
-  if (hayRubros) {
-    const max = Math.max(...a.rubros.map(r => Math.max(r.p, r.g)), a.conRubros ? a.sinRubroG : 0) || 1;
-    const rb = r => {
-      const wg = r.g / max * 100, wp = r.p / max * 100, p = pctRubro(r);
-      const tag = p === null ? (r.viejo ? '<span class="rx-pill rx-off">ya no está</span>' : '')
-        : p > 100 ? `<span class="rx-pill rx-bad">${p}%</span>` : !r.g ? '<span class="rx-pill rx-off">sin empezar</span>' : `<span class="rx-pill ${p >= 85 ? 'rx-warn' : 'rx-ok'}">${p}%</span>`;
-      return `<button type="button" class="rx-rb${NAV.rsel === r.id ? ' sel' : ''}" data-rsel="${esc(r.id)}" aria-pressed="${NAV.rsel === r.id}">
-        <span class="rx-row"><b class="rx-ell">${esc(r.n)}</b>${tag}</span>
-        <span class="rx-rbar">${r.p ? `<span class="bud" style="width:${wp}%"></span>` : ''}<span class="g${r.p ? '' : ' solo'}" style="width:${r.p ? Math.min(wg, wp) : wg}%"></span>
-          ${r.p && r.g > r.p ? `<span class="ov" style="left:${wp}%;width:${wg - wp}%"></span>` : ''}</span>
-        <span class="rx-legend"><span>${m(r.g)}</span><span>${r.p ? 'de ' + m(r.p) : ''}</span></span></button>`;
-    };
-    const sin = a.conRubros && a.sinRubro.length ? `
-      <button type="button" class="rx-rb${NAV.rsel === SIN_RUBRO ? ' sel' : ''}" data-rsel="${SIN_RUBRO}" aria-pressed="${NAV.rsel === SIN_RUBRO}">
-        <span class="rx-row"><b>Sin rubro</b><span class="rx-pill rx-lila">Asignar · ${a.sinRubro.length}</span></span>
-        <span class="rx-rbar"><span class="g sin" style="width:${a.sinRubroG / max * 100}%"></span></span>
-        <span class="rx-legend"><span>${m(a.sinRubroG)}</span><span>${pct(a.sinRubroG, a.gast)}% de lo gastado</span></span></button>` : '';
-    rubrosSec = `
-    <section class="rx-card rx-c7 rx-arriba" aria-label="Por rubro">
-      <div class="rx-row"><h3>Por rubro</h3>${a.rubros.some(r => r.p) ? `<span class="rx-muted rx-ley2"><span class="rx-sw" style="background:var(--sunk)"></span>presupuesto <span class="rx-sw" style="background:var(--rx-bar);margin-left:.5rem"></span>gastado <span class="rx-sw" style="background:var(--rosa-fg);margin-left:.5rem"></span>excedido</span>` : ''}</div>
-      <div class="rx-rbs">${a.rubros.map(rb).join('')}${sin}</div>
-      ${a.otrosPres ? `<div class="rx-muted">Otros (presupuesto sin repartir en rubros): ${m(a.otrosPres)}</div>` : ''}
-      ${a.pres && !a.rubros.some(r => r.p) && a.conRubros ? '<div class="rx-muted">El presupuesto no está repartido por rubro: cada rubro muestra sólo lo gastado.</div>' : ''}
-    </section>
-    <section class="rx-card rx-c5 rx-panel" id="rx-panel" aria-live="polite">${panelRubro(a)}</section>`;
-  } else if (a.ocs.length) {
-    const ult = [...a.ocs].sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
-    rubrosSec = `
-    <section class="rx-card rx-c8" aria-label="Últimas OC">
-      <div class="rx-row"><h3>Últimas OC</h3><span class="rx-muted">sin rubros cargados</span></div>
-      <div class="rx-list">${ult.slice(0, 8).map(oc => ocFila(oc, a)).join('')}</div>
-    </section>`;
+function obraAbierta(a, f, g, elegida) {
+  const m = v => esc(money(v, a.cur)), hoy = mesHoy(), cols = [];
+  // Qué se pasó y con qué OC.
+  let aviso = '';
+  if (f.k === 'mal') {
+    const r = a.gast > a.pres ? { g: a.gast, p: a.pres, ocs: a.ocs } : a.rubros.filter(x => x.p && x.g > x.p).sort((x, y) => y.g / y.p - x.g / x.p)[0];
+    const oc = cruceOC(r.ocs, a.val, r.p);
+    aviso = `<p class="rx-av1 rx-mal">${esc(r.n || voc('El centro'))} costó ${m(r.g)} de ${m(r.p)}.${oc ? ` Se pasó el ${dm(oc.timestamp)} con la OC ${esc(oc.nroOC)}.` : ''}</p>`;
   }
+  const rubros = a.rubros.filter(r => r.g || r.p).sort((x, y) => y.g - x.g);
+  const porRubro = rubros.length ? `<div><h3>Por rubro</h3>${rubros.map(r => `<button type="button" class="rx-ln" data-de="${esc(a.k)}" data-rubro="${esc(r.id)}">${
+      lnBarra(esc(r.n), m(r.g), r.p ? 'de ' + m(r.p) : '', r.p ? r.g / r.p * 100 : null, r.g > r.p ? 'mal' : r.g / r.p >= .85 ? 'ojo' : '')}</button>`).join('')}
+      ${a.conRubros && a.sinRubro.length ? `<button type="button" class="rx-ln" data-abre="pend">${lnBarra('Sin rubro', m(a.sinRubroG), 'asignar', null)}</button>` : ''}
+      ${a.otrosPres > 0 && rubros.some(r => r.p) ? `<p class="rx-s">Sin repartir en rubros: ${m(a.otrosPres)}</p>` : ''}</div>` : '';
 
-  $('rx-app').innerHTML = `
-    <nav class="rx-crumbs" aria-label="Ubicación"><button type="button" data-volver="1">Reportes</button><span>›</span><button type="button" data-volver="1">${esc(tabNom)}</button><span>›</span><span class="rx-ell">${esc(o.nombre)}</span></nav>
-    <div class="rx-fhead">
-      <div class="rx-l"><h1>${a.ocs.length ? swObra(o.nombre) : ''}${esc(o.nombre)}</h1><span class="rx-muted">${subObra(o, a, true)}</span></div>
-      <div class="rx-ctl">
-        ${a.ocs.length ? `<button type="button" class="foc-btn foc-btn--sec" data-verocs="1">Ver sus OC en Explorar</button>` : ''}
-        <button type="button" class="foc-btn ${a.pres || a.pl ? 'foc-btn--sec' : 'foc-btn--main'}" data-pres="1">${a.pres || a.pl ? 'Editar presupuesto' : 'Cargar presupuesto'}</button>
-      </div>
-    </div>
-    <div class="rx-grid">${principal}${proveedores}${rubrosSec}</div>
-    ${a.cur === 'USD' && a.ocs.some(oc => oc.moneda !== 'USD') ? '<span class="rx-foot">El presupuesto está en dólares: las OC en pesos se pasan al dólar oficial de la fecha de cada una.</span>' : ''}
-    ${a.cur === 'ARS' && a.ocs.some(oc => oc.moneda === 'USD') ? '<span class="rx-foot">Las OC en dólares se pasan a pesos al dólar oficial de la fecha de cada una.</span>' : ''}`;
-}
-
-function ocFila(oc, a, extra = '') {
-  const it = (oc.items || [])[0];
-  return `<div class="rx-ocr">
-    <button type="button" class="rx-ocb" data-oc="${esc(oc.nroOC)}">
-      <span class="rx-l"><span><b>OC ${esc(oc.nroOC)}</b> <span class="rx-muted">· ${dm(oc.timestamp)}</span></span>
-        <span class="rx-muted rx-ell2">${esc(oc.proveedor?.nombre || 'Sin proveedor')}${it ? ' · ' + esc(it.desc) : ''}</span></span>
-      <span class="rx-num">${esc(money(a.val(oc), a.cur))}</span></button>${extra}</div>`;
-}
-
-// Chips para asignar el rubro a una OC sin rubro.
-function chipsAsignar(oc, o) {
-  return `<div class="rx-cats">${rubrosList(o.rubros).map(r =>
-    `<button type="button" class="rx-chip2" data-asignar="${esc(oc.nroOC)}" data-rid="${esc(r.id)}" data-okey="${esc(o.key)}">${esc(r.nombre)}</button>`).join('')}</div>`;
+  if (a.ocs.length) {
+    if (!elegida) {
+      const desde = Math.max(hoy - 11, mesDe(a.ocs[a.ocs.length - 1].timestamp || Date.now()));
+      const ms = Array.from({ length: hoy - desde + 1 }, (_, i) => desde + i);
+      const cortes = cortesDe(a.ocs, ms);   // con menos de tres meses, por semana
+      cols.push(`<div><h3>${cortes.length < 2 ? 'Comprado' : cortes[0].k !== undefined ? 'Compras por mes' : 'Compras por semana'}</h3><p class="rx-s">${esc(money(sumARS(a.ocs)))} en ${ocs(a.ocs.length)} desde el inicio</p>
+        ${cortes.length > 1 ? `<div style="--rx-bar:${colorDe(a.k)}">${curvaHtml(cortes, 'rx-deg2', true)}</div>` : ''}</div>`);
+    }
+    if (elegida || !porRubro) cols.push(ultimasOC(a.ocs));
+  }
+  if (porRubro) cols.push(porRubro);
+  if (a.ocs.length) {
+    const provs = agrupar(a.ocs, PROV_KEY, oc => oc.proveedor?.nombre || 'Sin proveedor'), tot = sumARS(a.ocs);
+    cols.push(`<div><h3>Por proveedor</h3>${provs.slice(0, 4).map(p => `<div class="rx-ln">${lnBarra(esc(p.label), esc(money(p.total)), pctTxt(p.total, tot), p.total / (provs[0].total || 1) * 100)}</div>`).join('')}
+      ${provs.length > 4 ? `<p class="rx-s">y ${plural(provs.length - 4, 'proveedor más', 'proveedores más')}</p>` : ''}</div>`);
+  }
+  const cambio = a.ocs.some(oc => curOC(oc) !== a.cur) && a.cur === 'USD';
+  return `<div class="rx-den">${aviso}
+    ${cols.length ? `<div class="rx-tres c${cols.length}">${cols.join('')}</div>` : '<p class="rx-s rx-av1">Todavía no tiene compras.</p>'}
+    ${cambio ? '<p class="rx-s">El presupuesto está en dólares: las OC en pesos se pasan al dólar oficial de su fecha.</p>' : ''}
+    <div class="rx-pie">${g ? `<button type="button" class="rx-lk" data-fo="${esc(a.k)}">Ver ${g.n === 1 ? 'su OC' : `sus ${g.n} OC`} de ${esc(lapso())}</button>` : ''}
+      ${a.o.key ? `<button type="button" class="rx-lk" data-pres="${esc(a.o.key)}">${a.pres || a.pl ? 'Editar presupuesto y plazo' : 'Cargar presupuesto'}</button>` : ''}</div></div>`;
 }
 
 // La OC con la que lo comprado pasó el tope (en orden de fecha).
-function cruceOC(ocs, val, tope) {
+function cruceOC(list, val, tope) {
   let acc = 0;
-  return [...ocs].sort((x, y) => (x.timestamp || 0) - (y.timestamp || 0)).find(oc => (acc += val(oc)) > tope) || null;
-}
-
-function panelRubro(a) {
-  const m = v => esc(money(v, a.cur));
-  if (NAV.rsel === SIN_RUBRO) {
-    const l = [...a.sinRubro].sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
-    return `<div class="rx-row"><h3>Sin rubro</h3><span class="rx-muted">${plural(l.length, 'OC', 'OC')}</span></div>
-      <div><span class="rx-big rx-big2">${m(a.sinRubroG)}</span></div>
-      <div class="rx-muted">Elegí el rubro de cada OC: así lo gastado aparece donde corresponde.</div>
-      <div class="rx-list">${l.slice(0, OC_PANEL).map(oc => ocFila(oc, a, chipsAsignar(oc, a.o))).join('')}</div>
-      ${l.length > OC_PANEL ? `<span class="rx-muted">Y ${plural(l.length - OC_PANEL, 'OC más', 'OC más')}: asigná estas y aparecen las siguientes.</span>` : ''}`;
-  }
-  const R = a.rubros.find(r => r.id === NAV.rsel);
-  if (!R) return '';
-  const p = pctRubro(R);
-  const l = [...R.ocs].sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
-  let nota = '';
-  if (R.p && R.g > R.p) {
-    const cruce = cruceOC(R.ocs, a.val, R.p);
-    if (cruce) nota = `El presupuesto se pasó el <b>${dmy(cruce.timestamp)}</b> con la OC ${esc(cruce.nroOC)}.`;
-  }
-  if (R.ocs.length > 1 && R.g) {
-    const pv = new Map();
-    R.ocs.forEach(oc => { const n = oc.proveedor?.nombre || 'Sin proveedor'; pv.set(n, (pv.get(n) || 0) + a.val(oc)); });
-    const [n, g] = [...pv.entries()].sort((x, y) => y[1] - x[1])[0];
-    if (g / R.g >= .5) nota += `${nota ? ' ' : ''}El ${pct(g, R.g)}% lo compró ${esc(n)}.`;
-  }
-  return `<div class="rx-row"><h3>${esc(R.n)}</h3>${p !== null ? `<span class="rx-pill ${p > 100 ? 'rx-bad' : p >= 85 ? 'rx-warn' : 'rx-ok'}">${p}% de lo presupuestado</span>` : ''}</div>
-    <div><span class="rx-big rx-big2">${m(R.g)}</span> ${R.p ? `<span class="rx-muted">de ${m(R.p)}</span>` : ''}</div>
-    ${R.viejo ? `<div class="rx-muted">${esc('Este rubro ya no está en la obra, pero quedó en estas OC.')}</div>` : ''}
-    ${nota ? `<div>${nota}</div>` : ''}
-    ${l.length ? `<div class="rx-list">${l.slice(0, OC_PANEL).map(oc => ocFila(oc, a)).join('')}</div>
-      ${l.length > OC_PANEL ? `<span class="rx-muted">Y ${plural(l.length - OC_PANEL, 'OC más', 'OC más')}: están todas en Explorar.</span>` : ''}`
-      : '<div class="rx-empty">Todavía no hay compras en este rubro.</div>'}`;
+  return [...list].sort((x, y) => (x.timestamp || 0) - (y.timestamp || 0)).find(oc => (acc += val(oc)) > tope) || null;
 }
 
 // ===================================================
@@ -388,24 +201,25 @@ async function asignarRubro(b) {
   const o = obraPorKey(b.dataset.okey);
   const r = o && rubrosList(o.rubros).find(x => x.id === b.dataset.rid);
   if (!oc || !r) return;
-  b.closest('.rx-cats')?.querySelectorAll('button').forEach(x => { x.disabled = true; });
+  b.closest('.rx-op')?.querySelectorAll('button').forEach(x => { x.disabled = true; });
   const rubro = { id: r.id, nombre: r.nombre };
   try {
     await patchHistorialEntry(histKeyOf(oc), { rubro });
     oc.rubro = rubro;
+    EX.asignar = null;
+    recalcular();
     toast(`OC ${oc.nroOC}: ${r.nombre}`, 'success');
   } catch (e) {
     console.error('asignarRubro:', e);
     toast('No se pudo guardar el rubro. Revisá tu conexión.', 'error');
   }
-  if (MODAL === 'sinrubro') pintarModalSinRubro();
   pintar();
 }
 
 // ===================================================
-//  Ventana: todas las OC sin rubro (desde Obras)
+//  Ventanas
 // ===================================================
-let MODAL = null, PRES = null;
+let PRES = null;
 
 function abrirModal(kicker, titulo, cuerpo, pie) {
   $('rx-mk').textContent = kicker;
@@ -416,40 +230,58 @@ function abrirModal(kicker, titulo, cuerpo, pie) {
   $('modal-rx').classList.remove('hidden');
 }
 function cerrarModal() {
-  MODAL = null; PRES = null;
+  PRES = null;
   $('modal-rx').classList.add('hidden');
   $('rx-mb').innerHTML = '';
 }
 
-function pintarModalSinRubro() {
-  const grupos = OBRAS.map(analizarObra).filter(a => a.conRubros && a.sinRubro.length);
-  const n = grupos.reduce((s, a) => s + a.sinRubro.length, 0);
-  const cuerpo = n ? `<div class="rx-muted">Elegí el rubro de cada OC: así lo gastado aparece donde corresponde.</div>` +
-    grupos.map(a => `<div class="rx-mgrp"><h3>${esc(a.o.nombre)}</h3><div class="rx-list">${
-      [...a.sinRubro].sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0)).slice(0, OC_PANEL)
-        .map(oc => ocFila(oc, a, chipsAsignar(oc, a.o))).join('')}</div></div>`).join('')
-    : '<div><b>Listo.</b> <span class="rx-muted">No quedan OC sin rubro.</span></div>';
-  MODAL = 'sinrubro';
-  abrirModal('Sin rubro', n ? plural(n, 'OC por asignar', 'OC por asignar') : 'Todo asignado', cuerpo);
+function ocFila(oc, a) {
+  const it = (oc.items || [])[0];
+  return `<div class="rx-ocr">
+    <button type="button" class="rx-ocb" data-oc="${esc(oc.nroOC)}">
+      <span class="rx-l"><span><b>OC ${esc(oc.nroOC)}</b> <span class="rx-muted">· ${dm(oc.timestamp)}</span></span>
+        <span class="rx-muted rx-ell2">${esc(oc.proveedor?.nombre || 'Sin proveedor')}${it ? ' · ' + esc(it.desc) : ''}</span></span>
+      <span class="rx-num">${esc(money(a.val(oc), a.cur))}</span></button></div>`;
 }
 
-// ===================================================
-//  Ventana: presupuesto y plazo (el mismo formulario de Obras)
-// ===================================================
-function abrirPres() {
-  const o = obraPorKey(NAV.ficha);
+// Un rubro de una obra: cuánto lleva, cuándo se pasó y todas sus OC.
+function pintarModalRubro(k, id) {
+  const a = MOD.find(x => x.k === k), R = a && a.rubros.find(r => r.id === id);
+  if (!R) return;
+  const m = v => esc(money(v, a.cur)), p = R.p ? pct(R.g, R.p) : null, notas = [];
+  if (R.p && R.g > R.p) {
+    const cruce = cruceOC(R.ocs, a.val, R.p);
+    if (cruce) notas.push(`El presupuesto se pasó el <b>${dmy(cruce.timestamp)}</b> con la OC ${esc(cruce.nroOC)}.`);
+  }
+  if (R.ocs.length > 1 && R.g) {
+    const pv = new Map();
+    R.ocs.forEach(oc => { const n = oc.proveedor?.nombre || 'Sin proveedor'; pv.set(n, (pv.get(n) || 0) + a.val(oc)); });
+    const [n, g] = [...pv.entries()].sort((x, y) => y[1] - x[1])[0];
+    if (g / R.g >= .5) notas.push(`El ${pct(g, R.g)}% es de ${esc(n)}.`);
+  }
+  const l = [...R.ocs].sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
+  abrirModal(a.n, R.n, `
+    <div class="rx-row"><div><span class="rx-big rx-big2">${m(R.g)}</span> ${R.p ? `<span class="rx-muted">de ${m(R.p)}</span>` : ''}</div>
+      ${p !== null ? `<span class="rx-pill ${p > 100 ? 'rx-bad' : p >= 85 ? 'rx-warn' : 'rx-ok'}">${p}% de lo presupuestado</span>` : ''}</div>
+    ${R.viejo ? `<div class="rx-muted">${esc(voc('Este rubro ya no está en el centro, pero quedó en estas OC.'))}</div>` : ''}
+    ${notas.length ? `<div>${notas.join(' ')}</div>` : ''}
+    ${l.length ? `<div class="rx-list">${l.map(oc => ocFila(oc, a)).join('')}</div>` : '<div class="rx-muted">Todavía no hay compras en este rubro.</div>'}`);
+}
+
+// ---- Presupuesto y plazo (el mismo formulario de Obras) ----
+function abrirPres(key) {
+  const o = obraPorKey(key);
   if (!o) return;
   const ed = presEdicion(o);
-  PRES = { key: o.key, f: ed, orig: ed.total || ed.n ? true : false };
-  MODAL = 'pres';
+  PRES = { key, f: ed, orig: !!(ed.total || ed.n) };
   pintarPres();
 }
 function pintarPres() {
   const o = obraPorKey(PRES.key), rubros = rubrosList(o.rubros);
   abrirModal('Presupuesto y plazo', o.nombre,
-    `<div class="pres-hint">${esc('Opcional. Con ellos, Reportes muestra cuánto del presupuesto se usó y si la obra gasta más rápido de lo que avanza el plazo.')}</div>` +
+    `<div class="pres-hint">${esc(voc('Opcional. Con ellos, Reportes muestra cuánto del presupuesto se usó y si el centro gasta más rápido de lo que avanza el plazo.'))}</div>` +
       presFormHtml(PRES.f, rubros) +
-      (rubros.length ? '' : `<div class="pres-hint">${esc('Los rubros de la obra se cargan en Administración → Obras.')}</div>`),
+      (rubros.length ? '' : `<div class="pres-hint">${esc(voc('Los rubros del centro se cargan en Administración → Centros.'))}</div>`),
     `${PRES.orig ? '<button type="button" class="foc-btn foc-btn--del" data-pres-quitar="1">Quitar</button>' : '<span></span>'}
      <div class="foc-foot-r"><button type="button" class="foc-btn foc-btn--sec" data-cerrar="1">Cancelar</button>
        <button type="button" class="foc-btn foc-btn--main" data-pres-guardar="1">Guardar</button></div>`);
@@ -461,7 +293,7 @@ async function guardarPres(quitar, btn) {
   const ids = rubrosList(o.rubros).map(r => r.id);
   let nodos;
   if (quitar) {
-    if (!confirm('¿Quitar el presupuesto y el plazo de esta obra? Las OC no se tocan.')) return;
+    if (!confirm(voc('¿Quitar el presupuesto y el plazo de este centro?') + ' Las OC no se tocan.')) return;
     nodos = { presupuesto: null, plazo: null };
   } else {
     nodos = presNodos(PRES.f, ids);
@@ -473,6 +305,7 @@ async function guardarPres(quitar, btn) {
     if (nodos.presupuesto) o.presupuesto = nodos.presupuesto; else delete o.presupuesto;
     if (nodos.plazo) o.plazo = nodos.plazo; else delete o.plazo;
     cerrarModal();
+    recalcular();
     pintar();
     toast(quitar ? 'Presupuesto quitado' : 'Presupuesto guardado', 'success');
   } catch (e) {
@@ -486,11 +319,8 @@ function initModalRx() {
   const modal = $('modal-rx');
   modal.addEventListener('click', e => {
     if (e.target === modal || e.target.closest('[data-cerrar]') || e.target.closest('#rx-mx')) { cerrarModal(); return; }
-    const as = e.target.closest('[data-asignar]');
-    if (as) { asignarRubro(as); return; }
     const oc = e.target.closest('[data-oc]');
     if (oc) { abrirFicha(oc.dataset.oc); return; }
-    if (onClickResumen(e)) return;
     if (!PRES) return;
     const g = e.target.closest('[data-pres-guardar],[data-pres-quitar]');
     if (g) { guardarPres(!!g.dataset.presQuitar, g); return; }
@@ -505,92 +335,4 @@ function initModalRx() {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !modal.classList.contains('hidden') && $('modal-preview').classList.contains('hidden')) cerrarModal();
   }, true);
-}
-
-// ===================================================
-//  Navegación: pestañas y ficha, con la URL y el botón Atrás
-// ===================================================
-function urlNav() {
-  const q = new URLSearchParams();
-  if (NAV.ficha) q.set('ficha', NAV.ficha);
-  else if (NAV.tab !== TAB_INICIAL) q.set('tab', NAV.tab);
-  const s = q.toString();
-  return location.pathname + (s ? '?' + s : '');
-}
-
-function irA(cambio, push = true) {
-  Object.assign(NAV, cambio);
-  if (push && NAV.ficha) VINO_DE_ADENTRO = true;
-  const st = { tab: NAV.tab, ficha: NAV.ficha, rsel: NAV.rsel };
-  if (push) history.pushState(st, '', urlNav()); else history.replaceState(st, '', urlNav());
-  pintar();
-  window.scrollTo(0, 0);
-}
-
-function pintar() {
-  $('rx-top').hidden = !!NAV.ficha;
-  document.querySelectorAll('#rx-tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', String(!NAV.ficha && b.dataset.tab === NAV.tab)));
-  if (NAV.ficha) renderFicha();
-  else if (NAV.tab === 'obras') renderObras();
-
-  else if (NAV.tab === 'resumen') renderResumen();
-  else render();
-}
-
-// Clicks de Obras y de la ficha. Devuelve true si eran suyos.
-function onClickObras(e) {
-  const b = e.target.closest('[data-pie],[data-sincompras],[data-ficha],[data-volver],[data-rsel],[data-verocs],[data-pres],[data-asignar],[data-sinrubro],[data-inactivas],[data-ver-ficha]');
-  if (!b) return false;
-  const d = b.dataset;
-  if (d.pie)      { OBRA_PIE = OBRA_PIE === d.pie ? null : d.pie; $('rx-pie').innerHTML = pieInner(); return true; }
-  if (d.sincompras) { VER_SIN_COMPRAS = !VER_SIN_COMPRAS; renderObras(); return true; }
-  if (d.ficha)    { irA({ ficha: d.ficha, rsel: null }); return true; }
-  if (d.verFicha) { const o = obraPorNombre(d.verFicha); if (o) irA({ ficha: o.key, rsel: null }); return true; }
-  if (d.volver)   { if (VINO_DE_ADENTRO) history.back(); else irA({ ficha: null, rsel: null }); return true; }
-  if (d.rsel)     {
-    NAV.rsel = d.rsel;
-    history.replaceState({ tab: NAV.tab, ficha: NAV.ficha, rsel: NAV.rsel }, '', urlNav());
-    renderFicha();
-    if (window.innerWidth < 1000) $('rx-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    return true;
-  }
-  if (d.verocs)   {
-    const o = obraPorKey(NAV.ficha);
-    Object.assign(EX, { obra: o.nombre, prov: null, resp: null, equipo: null, q: '', per: 'anio', mesOff: 0, ver: VER_PASO });
-    irA({ tab: 'explorar', ficha: null, rsel: null });
-    return true;
-  }
-  if (d.pres)      { abrirPres(); return true; }
-  if (d.asignar)   { asignarRubro(b); return true; }
-  if (d.sinrubro)  { pintarModalSinRubro(); return true; }
-  if (d.inactivas) { VER_INACTIVAS = !VER_INACTIVAS; renderObras(); return true; }
-  return false;
-}
-
-// Si la ficha se abrió desde una pestaña, «volver» es el Atrás del navegador (vuelve
-// a donde estaba). Si se entró directo con ?ficha=, no hay a dónde volver: va a la pestaña.
-let VINO_DE_ADENTRO = false;
-
-function initNav(esAdmin, qs) {
-  TAB_INICIAL = esAdmin ? 'resumen' : 'explorar';
-  NAV.tab = TAB_INICIAL;
-  if (qs.get('obra') || qs.get('equipo')) NAV.tab = 'explorar';
-  if (TABS.some(t => t[0] === qs.get('tab'))) NAV.tab = qs.get('tab');
-  if (qs.get('ficha') && obraPorKey(qs.get('ficha'))) NAV.ficha = qs.get('ficha');
-
-  $('rx-tabs').innerHTML = TABS.map(([k, n]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="false">${n}</button>`).join('');
-  $('rx-app').removeAttribute('aria-busy');
-  $('rx-tabs').addEventListener('click', e => {
-    const b = e.target.closest('[data-tab]');
-    if (b && b.dataset.tab !== NAV.tab) irA({ tab: b.dataset.tab, ficha: null, rsel: null });
-  });
-  history.replaceState({ tab: NAV.tab, ficha: NAV.ficha, rsel: NAV.rsel }, '', urlNav());
-  window.addEventListener('popstate', e => {
-    const s = e.state || { tab: TAB_INICIAL, ficha: null, rsel: null };
-    Object.assign(NAV, { tab: s.tab || TAB_INICIAL, ficha: s.ficha || null, rsel: s.rsel || null });
-    if (!NAV.ficha) VINO_DE_ADENTRO = false;
-    cerrarModal();
-    pintar();
-  });
-  initModalRx();
 }

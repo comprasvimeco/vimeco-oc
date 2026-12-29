@@ -70,6 +70,11 @@ que no se puede atribuir va en «En la misma carpeta de Drive». El visor baja c
 En la OC abierta, «Cargar archivo» (o soltar un archivo encima, o los huecos «Falta …») abre una hoja para
 cargar ahí mismo factura, remito (N°, fecha y cantidades), presupuesto u otro: guarda igual que Facturas,
 Remitos y la autorización (`adjuntos`, `/remitos` + `entrega` + planillas, `fuenteUrl`), sin la cola offline.
+Pantalla (v354 de Leva): renglones simples y la OC como lista de control (tilde lo que está, «Cargar» lo que falta);
+«Incompletas» filtra carpetas, OC y búsqueda. En la compu siempre hay carpeta y OC abiertas: `vista` es lo que se ve,
+`st` lo elegido (lo que va en la URL). Por proveedor usa `js/barraLetras.js`. Desde el visor se borra (tacho, `borrar`):
+el archivo va a la papelera de Drive y se limpia `adjuntos/{k}`, `fuenteUrl` o `drive` del remito (el remito y sus
+cantidades quedan); no el PDF de la OC ni lo cotizado, y si otro registro nombra el mismo archivo sólo se lo suelta.
 Si la OC salió de Cotizaciones (`cotizacionId`), abajo va «Cotización»: el informe de la comparativa en PDF
 (`js/cotizacionPDF.js`, armado al momento con `cuadroDeCotizacion` de `cotizacionCalc.js`) y los presupuestos comparados (el elegido marcado).
 Hasta v326 la OC emitida subía el presupuesto a Drive sin guardar `fuenteUrl` (sólo lo guardaba el pedido de
@@ -100,19 +105,19 @@ hasta subirlos o descartarlos a propósito (vence a los 7 días): salir sin quer
 - Cada **Egreso** se imputa a una **obra** (obligatoria, lista de `/obras` activas). Los egresos
   previos a v146 no tienen obra: se muestran como "—" y suman en "Sin obra" en el Excel.
 
-## Reportes (rediseño traído de Leva)
+## Reportes (una sola página, traído de Leva v355)
 
-`reportes.html` con pestañas **Resumen** (admins abren acá: frase de 30 días, «Para mirar», Comprado/OC/Promedio,
-compras por semana y últimas OC), **Obras** (+ ficha de obra con `?ficha={key}`) y **Explorar** (período, acumulado por
-obra, buscador de artículo con la comparación de precios, lista de OC; `?obra=` / `?equipo=`). Rediseño «opción A» de Leva
-(v341–v342, traído en v328): cada obra con su color fijo (--s1…--s8), se fue Tablero.
-JS: `reportes.js` (Explorar y ficha de OC), `reportesObras.js` (pestañas, navegación, obras y su ficha),
-`reportesResumen.js` (con `tests/resumen.test.js`), `reportesPrecios.js` (con `tests/precios.test.js`). Usa `voc()` de
+`reportes.html`, sin pestañas: elegir obra y período (6 meses / Todo), tarjeta con el total y la curva por mes (tocar un
+mes lo filtra), **Resumen** plegado (30 días y «Para mirar»), **Obras** (se despliegan; presupuesto y plazo ahí mismo) y
+**Detalle** (buscador + Proveedores, Precios, Pendientes, Responsables, Equipos, Órdenes de compra). Enlaces:
+`?obra=`, `?equipo=`, `?ficha={key}`, `?tab=`. Con una obra elegida, la flecha vuelve primero a toda la empresa.
+JS: `reportes.js` (datos, estado `EX`, ficha de OC, PDF), `reportesObras.js`, `reportesResumen.js` (`tests/resumen.test.js`),
+`reportesPrecios.js` (`tests/precios.test.js`), `reportesDetalle.js`; el PDF (`resumenPDF.js`) dibuja la misma curva. Usa `voc()` de
 `js/vocabulario.js` (de Leva; en VIMECO queda siempre el preset de construcción: obra / equipo / jefe de obra). Sólo OC firmes, desde el corte de Drive
 y sin las de prueba (`esOCPrueba` en `driveBackup.js`); totales en pesos al oficial de cada OC.
 - **Presupuesto y plazo** de obra (`js/presupuesto.js`, `tests/presupuesto.test.js`): `/obras/{k}/presupuesto`
   `{moneda, total, rubros?}` y `/obras/{k}/plazo` `{inicio, n, unidad}`, opcionales. Se cargan en la ficha de Obras
-  y en la ficha de obra de Reportes. Estilos `.pres-*` en `styles.css`.
+  y al desplegar la obra en Reportes. Estilos `.pres-*` en `styles.css`.
 - Lo operativo que estaba en Reportes (OC duplicadas, «Unificar obras», eliminar OC) pasó a **Novedades**
   (`js/novedadesDatos.js`). Salieron la pestaña Proveedores, la moneda USD/blue y el rango libre.
   Los egresos de Caja no suman al gasto de obra en Reportes (sólo OC).
@@ -120,7 +125,7 @@ y sin las de prueba (`esOCPrueba` en `driveBackup.js`); totales en pesos al ofic
 ## Navegación
 
 - **Cabecera «‹ Título»** (traída de Leva): la flecha va a la izquierda del logo; en el teléfono se va el logo y queda
-  «‹ Título». `vimecoVolver(padre)` (`js/ui.js`) vuelve a la pantalla anterior si se vino de la app, si no al padre;
+  «‹ Título». `vimecoVolver(padre)` (`js/ui.js`) sube siempre a la pantalla madre, venga de donde venga (nunca a la última abierta);
   dos toques seguidos a la flecha van al menú, salvo con cambios sin guardar (`window.vimecoCambiosSinGuardar`).
 
 - `menu.html` (raíz) → dos secciones: **Compras** (`compras.html`) y **Caja** (`caja.html`)
@@ -145,6 +150,12 @@ y sin las de prueba (`esOCPrueba` en `driveBackup.js`); totales en pesos al ofic
   comprados con el último precio y comparación por artículo. Lo tildado abre `app.html` precargado vía
   `sessionStorage.oc_desde_proveedor` (`loadOCDesdeProveedor`). Todos ven precios por unidad; no se muestran
   totales de OC ni cantidades de compras ajenas (salvo admins).
+
+## Remitos
+
+`remitos.html` tiene dos solapas: **Entregas por OC** (cada OC se despliega: remitos, qué trajo cada uno, acumulado y
+lo que falta) y **Remitos cargados**. Un remito se corrige (N°, fecha, cantidades, observaciones, foto) con «Corregir»,
+en la lista o en su ficha: guarda `editado {ts,codigo,nombre}` y recalcula `entrega` y las planillas.
 
 ## Traído de Leva (v328)
 

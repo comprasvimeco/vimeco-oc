@@ -41,7 +41,15 @@ function barraLetras(nav, { caja, ancho, margenTel = 72, elegido = '' }) {
 
   // Ubica letras y tirador. Va de nuevo cuando cambia el tamaño o se muestra.
   function armar() {
-    const ve = nav.childElementCount > 0 && nav.getClientRects().length > 0;
+    let ve = nav.childElementCount > 0 && nav.getClientRects().length > 0;
+    // Una lista que entra entera no se desplaza: sin barra (las letras quedarían
+    // todas juntas en el medio).
+    if (ve) {
+      const sc = desplazador();
+      ve = sc.total > sc.vista + 4;
+    }
+    nav.style.visibility = ve ? '' : 'hidden';
+    nav.parentElement.classList.toggle('con-abc', ve);
     caja.classList.toggle('abc-sin-nativa', ve && ancho.matches);
     if (ve && !ancho.matches) _barrasEnPagina.add(nav); else _barrasEnPagina.delete(nav);
     document.documentElement.classList.toggle('abc-sin-barra', _barrasEnPagina.size > 0);

@@ -1,19 +1,18 @@
 /* ===================================================
-   VIMECO OC — Reportes → Resumen
+   VIMECO OC — Reportes: la tarjeta de arriba, el Resumen y los precios
    reportesResumen.js
 
-   Usa lo de reportes.js (FIRMES, ars, money, los gráficos…) y reportesObras.js
-   (analizarObra, obrasVisibles, la ventana de Sin rubro, irA…).
+   Usa lo de reportes.js (FIRMES, ars, money, la curva…) y reportesObras.js (MOD,
+   el análisis de cada obra).
 
-   - Arriba, una tarjeta con la frase y «Para mirar». La frase: lo comprado en
-     los últimos 30 días contra los 30 anteriores y la obra que explica la
-     diferencia. Hasta RES_USO_MIN días desde la primera OC no hay con qué
-     comparar: lo dice, y las cuentas van desde esa OC.
+   - La tarjeta: lo comprado en el período, el presupuesto usado (sin
+     presupuestos, la obra con más compras) y la curva.
+   - Resumen: un renglón con la frase de los últimos 30 días contra los 30
+     anteriores; al abrirlo, qué explica la diferencia y «Para mirar». Hasta
+     RES_USO_MIN días desde la primera OC no hay con qué comparar: lo dice.
    - «Para mirar»: alertas por gravedad, cada una abre lo que ya existe.
-     Presupuesto o rubro pasado → la ficha (con ese rubro); gasto adelantado →
-     la ficha; precio que sube en un proveedor → su detalle, con el más barato;
-     sin factura → su lista; sin rubro → la ventana de asignar.
-   - Comprado, OC y promedio; compras por semana; las últimas OC.
+     Presupuesto, rubro o ritmo → la fila de la obra; precios → su sección; sin
+     factura y sin rubro → Pendientes.
 
    Los umbrales son los iniciales: se afinan con datos reales.
    =================================================== */
@@ -26,8 +25,6 @@ const RES_PRECIO_MES = 90;        // días para estimar cuánto se compra por me
 const RES_PRECIO_MAX = 3;         // subas sueltas en «Para mirar»; el resto, en una sola
 const RES_PAREJO = 0.05;          // variación de 30 días que se considera «casi lo mismo»
 const RES_USO_MIN = 60;           // días desde la primera OC para comparar 30 días contra 30
-const RES_SEMANAS = 8;            // semanas del gráfico
-const RES_ULTIMAS = 5;            // OC en «Últimas OC»
 const RES_SINFACT_DIAS = 30;      // sin factura pasados estos días
 
 // ===================================================
@@ -131,10 +128,9 @@ if (typeof module !== 'undefined') {
 }
 
 // ===================================================
-//  Pestaña Resumen
+//  La tarjeta de arriba
 // ===================================================
-let SUBAS = [];   // las subas de precio de la última vez que se pintó (las ventanas las leen)
-
+let SUBAS = [];   // las subas de precio (las calcula recalcular(), en reportesObras.js)
 
 const mayus = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 const corto = (s, n = 60) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
@@ -146,205 +142,167 @@ function aPesosHoy(v, cur) {
   return v * (snap?.oficial?.venta || snap?.oficial?.compra || 0);
 }
 
-function calcularSubas() {
-  const prov = indiceProveedores(FIRMES);
-  SUBAS = subasDePrecio(FIRMES, { norm: normDesc, prov, ahora: Date.now(), aPesos: aPesosHoy });
-  return SUBAS;
+// Lo que dice la tarjeta (lo usa también el PDF).
+function macroDatos() {
+  const todo = enPeriodo(), l = todo.filter(deObra), t = sumARS(l), suyas = FIRMES.filter(deObra);
+  const ms = meses(), hoy = mesHoy(), porMes = k => sumARS(suyas.filter(oc => mesDe(oc.timestamp || 0) === k));
+  const cortes = cortesDe(suyas, ms);
+
+  let sub = ocs(l.length);
+  if (EX.mes !== null) {
+    const antes = porMes(EX.mes - 1), v = antes ? Math.round((t / antes - 1) * 100) : 0;
+    if (EX.mes === hoy) sub += ` · mes en curso, al día ${new Date().getDate()}`;
+    else if (antes) sub += ` · ${v ? `${Math.abs(v)}% ${v > 0 ? 'más' : 'menos'} que` : 'lo mismo que'} en ${mesNom(EX.mes - 1)}`;
+  } else {
+    // El promedio, de los meses cerrados y desde que se le compra.
+    const desde = suyas.length ? mesDe(suyas[suyas.length - 1].timestamp || 0) : hoy;
+    const cerr = ms.filter(k => k !== hoy && k >= desde);
+    if (cerr.length > 1) sub += ` · ${money(cerr.reduce((s, k) => s + porMes(k), 0) / cerr.length)} por mes en promedio`;
+    else if (l.length > 1) sub += ` · ${money(t / l.length)} por OC en promedio`;
+  }
+
+  const O = EX.obra === null ? null : MOD.find(a => a.k === EX.obra);
+  let uso;
+  if (O) {
+    uso = O.pres
+      ? { t: 'Presupuesto usado', v: O.gp + '%', p: O.gp, s: `${money(O.gast, O.cur)} de ${money(O.pres, O.cur)}${O.pl && O.pl.empezo ? `, con el ${Math.min(O.pl.p, 100)}% del plazo` : ''}` }
+      : { t: 'Del total de la empresa', v: pctTxt(t, sumARS(todo)), p: pct(t, sumARS(todo)), s: `${money(t)} de ${money(sumARS(todo))}` };
+  } else {
+    const con = MOD.filter(a => a.o.activa && a.pres);
+    const g = con.reduce((s, a) => s + aPesosHoy(a.gast, a.cur), 0), p = con.reduce((s, a) => s + aPesosHoy(a.pres, a.cur), 0);
+    const top = agrupar(l, obraKey, (oc, k) => obraLabel(k));
+    if (p) uso = { t: 'Presupuesto usado', v: pct(g, p) + '%', p: pct(g, p), s: `${money(g)} de ${money(p)}, en ${con.length} ${voc(con.length === 1 ? 'centro' : 'centro.p')}` };
+    else if (top.length > 1) uso = { t: top[0].label, v: pctTxt(top[0].total, t), p: pct(top[0].total, t), s: voc('El centro con más compras: ') + money(top[0].total) };
+    else uso = { t: 'Promedio por OC', v: money(l.length ? t / l.length : 0), p: null, s: l.length ? `La mayor, de ${money(Math.max(...l.map(oc => ars(oc) || 0)))}` : '' };
+  }
+  return { l, t, sub, uso, cortes, titulo: cortes[0]?.k !== undefined ? 'Comprado por mes' : 'Comprado por semana' };
 }
 
-// Cuánto se pasó: «el doble», «2,6 veces» o «12%».
-function pasoTxt(g, p) {
-  const r = g / p;
-  if (r >= 1.95 && r < 2.5) return 'ya costó el doble de lo presupuestado';
-  if (r >= 2.5) return `ya costó ${nf(r, 1)} veces lo presupuestado`;
-  return `se pasó ${Math.max(1, Math.round((r - 1) * 100))}% de lo presupuestado`;
+function pintarMacro() {
+  const M = macroDatos(), box = $('rx-macro'), porMes = M.cortes[0]?.k !== undefined;
+  if (EX.obra === null) box.style.removeProperty('--rx-bar'); else box.style.setProperty('--rx-bar', colorDe(EX.obra));
+  box.innerHTML = `<div class="rx-nums">
+      <div><h3>Comprado de ${esc(lapso())}</h3><div class="rx-gr">${esc(money(M.t))}</div><p class="rx-s">${esc(M.sub)}</p>
+        ${EX.mes !== null ? '<button type="button" class="rx-lk" data-mes="x">Volver a todo el período</button>' : ''}</div>
+      <div><div class="rx-fila"><h3>${esc(M.uso.t)}</h3><b>${esc(M.uso.v)}</b></div>${M.uso.p === null ? '' : barra(M.uso.p, M.uso.p > 100 ? 'mal' : '')}<p class="rx-s">${esc(M.uso.s)}</p></div>
+    </div>
+    <div class="rx-graf"><div class="rx-fila"><h3>${M.titulo}</h3><span class="rx-s">${unidadCurva(M.cortes)}${porMes ? ' · tocá un mes' : ''}</span></div>
+      ${M.cortes.length > 1 ? curvaHtml(M.cortes, 'rx-deg') : '<p class="rx-s rx-una">Con más semanas de compras, acá vas a ver cómo evoluciona.</p>'}</div>`;
 }
 
+// ===================================================
+//  Resumen: los últimos 30 días y «Para mirar»
+// ===================================================
+// { a, b: lo comprado en 30 días y en los 30 anteriores, poco, fr: la frase, m: el monto que lleva }
+function treintaDias() {
+  const fin = finHoy(), suyas = FIRMES.filter(deObra);
+  const entre = (x, y) => suyas.filter(oc => (oc.timestamp || 0) >= fin - x * DIA && (oc.timestamp || 0) < fin - y * DIA);
+  const l30 = entre(30, 0), lp30 = entre(60, 30), a = sumARS(l30), b = sumARS(lp30);
+  const poco = fin - PRIMERA_OC < RES_USO_MIN * DIA;
+  const aca = s => EX.obra === null ? s : s.replace('compraste {M}', 'compraste {M} ' + voc('para este centro'));
+  if (poco && suyas.length) {
+    const d = new Date(suyas[suyas.length - 1].timestamp || PRIMERA_OC), t = sumARS(suyas);
+    const gO = agrupar(suyas, obraKey, (oc, k) => obraLabel(k))[0], gP = agrupar(suyas, PROV_KEY, oc => oc.proveedor?.nombre || '')[0];
+    const fr = fraseInicio(`${d.getDate()} de ${MESES_LG[d.getMonth()]}`,
+      EX.obra !== null || gO.key === '—' ? null : { n: gO.label, parte: pct(gO.total, t) }, gP.label);
+    return { a, b, poco, m: t, fr: { ...fr, cuerpo: aca(fr.cuerpo) } };
+  }
+  const porObra = new Map();
+  [[l30, 'd'], [lp30, 'p']].forEach(([l, campo]) => l.forEach(oc => {
+    const k = obraKey(oc);
+    if (!porObra.has(k)) porObra.set(k, { n: obraLabel(k), d: 0, p: 0 });
+    porObra.get(k)[campo] += ars(oc) || 0;
+  }));
+  const fr = fraseVariacion(a, b, EX.obra === null ? [...porObra.values()] : []);
+  return { a, b, poco, m: a || b, fr: { ...fr, cuerpo: aca(fr.cuerpo) } };
+}
+
+// { c: el dato, k: su color, attr: qué abre, t, s }. Primero lo que ya se pasó.
+function alertasResumen() {
+  const A = [], de = MOD.filter(a => EX.obra === null ? a.o.activa : a.k === EX.obra);
+  de.forEach(a => {
+    if (!a.pres) return;
+    const m = v => money(v, a.cur), attr = `data-ira="${esc(a.k)}"`;
+    const cruceTxt = (l, tope) => { const oc = cruceOC(l, a.val, tope); return oc ? ` Se pasó el ${dm(oc.timestamp)}.` : ''; };
+    if (a.gast > a.pres) {
+      A.push({ orden: 0, k: 'mal', imp: aPesosHoy(a.gast - a.pres, a.cur), attr, c: a.gp + '%',
+        t: `${a.n} se pasó del presupuesto`, s: `${m(a.gast)} de ${m(a.pres)}.${cruceTxt(a.ocs, a.pres)}` });
+    }
+    a.rubros.filter(r => r.p && r.g > r.p).forEach(r => A.push({ orden: 1, k: 'mal', imp: aPesosHoy(r.g - r.p, a.cur), attr, c: pasado(r),
+      t: `${r.n} se pasó del presupuesto en ${a.n}`, s: `${m(r.g)} de ${m(r.p)}.${cruceTxt(r.ocs, r.p)}` }));
+    if (a.gast <= a.pres && a.ritmo !== null && a.ritmo > RITMO_UMBRAL) {
+      A.push({ orden: 2, k: 'ojo', imp: a.ritmo, attr, c: a.gp + '%',
+        t: `${a.n} gasta más rápido que el plazo`, s: `${a.gp}% del presupuesto con ${Math.min(a.pl.p, 100)}% del plazo.` });
+    }
+  });
+
+  const subas = subasDeAca();
+  subas.slice(0, RES_PRECIO_MAX).forEach((x, i) => A.push({ orden: 3, k: 'ojo', imp: -i, attr: 'data-abre="prec"', c: `+${Math.round(x.dif * 100)}%`,
+    t: `${mayus(corto(x.ult.desc))} subió en ${x.ult.pn}`, s: subaSub(x) }));
+  const resto = subas.length - RES_PRECIO_MAX;
+  if (resto > 0) A.push({ orden: 4, k: 'ojo', imp: 0, attr: 'data-abre="prec"', c: String(resto),
+    t: resto === 1 ? 'Otro precio subió 10% o más' : 'Otros precios subieron 10% o más', s: 'Contra la compra anterior al mismo proveedor.' });
+
+  const sf = ocsSinFactura(), sr = ocsSinRubro();
+  if (sf.length) A.push({ orden: 5, k: '', imp: 0, attr: 'data-abre="pend"', c: String(sf.length), t: `OC sin factura hace más de ${RES_SINFACT_DIAS} días`, s: `${money(sumARS(sf))} en total.` });
+  if (sr.length) A.push({ orden: 6, k: '', imp: 0, attr: 'data-abre="pend"', c: String(sr.length), t: 'OC sin rubro', s: `${money(sumARS(sr))} que no aparece en ningún rubro.` });
+  return A.sort((x, y) => x.orden - y.orden || y.imp - x.imp);
+}
+
+// Cuánto se pasó: «+18%» o, si fue mucho, «2,6×».
+const pasado = r => r.g / r.p >= 2.5 ? nf(r.g / r.p, 1) + '×' : `+${Math.max(1, Math.round((r.g / r.p - 1) * 100))}%`;
+
+const subasDeAca = () => SUBAS.filter(x => deObra(x.ult.oc));
+const precioTxt = (v, cur) => (cur === 'USD' ? 'US$ ' : '$ ') + nf(v, v < 100 && v % 1 ? 2 : 0);
+
+function subaSub(x) {
+  const u = x.ult, b = x.barato;
+  if (b) return `${b.pn} lo tiene ${Math.round((1 - b.pu / u.pu) * 100)}% más barato.`;
+  return `Pasó de ${precioTxt(x.prev.pu, u.cur)} a ${precioTxt(u.pu, u.cur)} entre el ${dm(x.prev.t)} y el ${dm(u.t)}.`;
+}
+
+function pintarResumen() {
+  const T = treintaDias();
+  const frase = esc(T.fr.cuerpo.replace(/\.$/, '')).replace('{M}', `<b>${esc(money(T.m))}</b>`);
+  let html = `<button type="button" class="rx-rp" data-res="1" aria-expanded="${EX.resumen}">${FLECHA}<span class="rx-rt"><b>Resumen:</b> ${frase}</span></button>`;
+  if (EX.resumen) {
+    const A = alertasResumen(), mx = Math.max(T.a, T.b, 1), hasta = new Date(PRIMERA_OC + RES_USO_MIN * DIA);
+    const explica = T.poco
+      ? [T.fr.explica, `Desde el ${hasta.getDate()} de ${MESES_LG[hasta.getMonth()]} vas a poder comparar un período contra otro.`].filter(Boolean).join(' ')
+      : T.fr.explica || (EX.obra !== null ? `Sólo lo comprado para ${obraLabel(EX.obra)}.` : '');
+    const cmp = T.poco || !(T.a || T.b) ? '' : `<div>${[['Estos 30 días', T.a, ''], ['Los 30 anteriores', T.b, 'ant']].map(([n, v, c]) =>
+      `<div class="rx-cmp"><span class="rx-s">${n}</span>${barra(v / mx * 100, c)}<b>${esc(money(v))}</b></div>`).join('')}</div>`;
+    // Una recomendación, sólo si no hay nada que atender.
+    const tip = !A.length && T.poco && EX.obra === null && OBRAS.length && !MOD.some(a => a.pres)
+      ? `<p class="rx-tip">${icSvg('bulb')}<span>${esc(voc('Cargale presupuesto a tus centros: Reportes te avisa si el gasto se pasa o va más rápido que el plazo.'))}</span></p>` : '';
+    html += `${explica || cmp ? `<div class="rx-fra${explica && cmp ? '' : ' uno'}">${explica ? `<p>${esc(explica)}</p>` : ''}${cmp}</div>` : ''}
+      <div class="rx-mir"><h3>Para mirar</h3>${A.length ? `<div class="rx-lis">${A.map(x => `<button type="button" class="rx-mi" ${x.attr}><span class="c ${x.k ? 'rx-' + x.k : ''}">${esc(x.c)}</span>
+        <span><b>${esc(x.t)}</b><span class="rx-s">${esc(x.s)}</span></span>${FLECHA}</button>`).join('')}</div>`
+        : tip || '<p class="rx-s rx-nada">Nada fuera de lo normal.</p>'}</div>`;
+  }
+  $('rx-res').innerHTML = html;
+}
+
+// La OC sin ningún archivo, pasados 30 días. Las que tienen archivos sin rotular no cuentan: no se
+// puede afirmar que les falte la factura (estadoFacturaOC, firebase.js). La más vieja, primero.
+function ocsSinFactura() {
+  const tope = finHoy() - RES_SINFACT_DIAS * DIA;
+  return FIRMES.filter(oc => deObra(oc) && (oc.timestamp || 0) < tope && estadoFacturaOC(oc).estado === 'sin').reverse();
+}
+const ocsSinRubro = () => MOD.filter(a => a.conRubros && (EX.obra === null || a.k === EX.obra)).flatMap(a => a.sinRubro)
+  .sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
+
+// ===================================================
+//  Ventana de un precio
+// ===================================================
 // «bolsa» → «bolsas», «unidad» → «unidades»; las abreviaturas («kg», «m3», «u.») quedan igual.
 function unidadPlural(u) {
   if (!/^[a-záéíóúñ]{4,}$/i.test(u)) return u;
   return /[aeiouáéó]$/i.test(u) ? u + 's' : u + 'es';
 }
 
-const precioTxt = (v, cur) => (cur === 'USD' ? 'US$ ' : '$ ') + nf(v, v < 100 && v % 1 ? 2 : 0);
-
-function alertasResumen(todas) {
-  const A = [];
-  todas.forEach(a => {
-    if (!a.pres) return;
-    const m = v => money(v, a.cur), nom = a.o.nombre, key = esc(a.o.key);
-    const cruceTxt = (l, tope) => {
-      const oc = cruceOC(l, a.val, tope);
-      return oc ? ` Se pasó el ${dm(oc.timestamp)} con la OC ${oc.nroOC}.` : '';
-    };
-    if (a.gast > a.pres) {
-      A.push({ orden: 0, cls: 'bad', imp: aPesosHoy(a.gast - a.pres, a.cur), attr: `data-ficha="${key}"`,
-        t: `${nom} se pasó del presupuesto de compras`,
-        s: `${m(a.gast)} de ${m(a.pres)} (${a.gp}%).${cruceTxt(a.ocs, a.pres)}` });
-    }
-    a.rubros.filter(r => r.p && r.g > r.p).forEach(r => A.push({
-      orden: 1, cls: 'bad', imp: aPesosHoy(r.g - r.p, a.cur), attr: `data-ficha="${key}" data-rubro="${esc(r.id)}"`,
-      t: `${r.n} en ${nom} ${pasoTxt(r.g, r.p)}`,
-      s: `${m(r.g)} de ${m(r.p)}.${cruceTxt(r.ocs, r.p)}` }));
-    if (a.gast <= a.pres && a.ritmo !== null && a.ritmo > RITMO_UMBRAL) {
-      A.push({ orden: 2, cls: 'warn', imp: a.ritmo, attr: `data-ficha="${key}"`,
-        t: `${nom} gasta más rápido de lo que avanza el plazo`,
-        s: `${a.gp}% del presupuesto con ${Math.min(a.pl.p, 100)}% del plazo.` });
-    }
-  });
-
-  SUBAS.slice(0, RES_PRECIO_MAX).forEach((x, i) => A.push({ orden: 3, cls: 'warn', imp: -i, attr: `data-precio="${i}"`,
-    t: `${mayus(corto(x.ult.desc))} subió ${Math.round(x.dif * 100)}% en ${x.ult.pn}`, s: subaSub(x) }));
-  if (SUBAS.length > RES_PRECIO_MAX) {
-    const n = SUBAS.length - RES_PRECIO_MAX;
-    A.push({ orden: 4, cls: 'warn', imp: 0, attr: 'data-precios="1"',
-      t: `${n === 1 ? 'Otro precio subió' : `Otros ${n} precios subieron`} ${Math.round(RES_PRECIO_SUBA * 100)}% o más`,
-      s: 'Contra la compra anterior al mismo proveedor.' });
-  }
-
-  const sinF = ocsSinFactura();
-  if (sinF.length) A.push({ orden: 5, cls: 'info', imp: 0, attr: 'data-sinfact="1"',
-    t: `${plural(sinF.length, 'OC', 'OC')} sin factura hace más de ${RES_SINFACT_DIAS} días`,
-    s: `${money(sumARS(sinF))} en total.` });
-
-  const sinR = todas.filter(a => a.conRubros).flatMap(a => a.sinRubro);
-  if (sinR.length) A.push({ orden: 6, cls: 'info', imp: 0, attr: 'data-sinrubro="1"',
-    t: `${plural(sinR.length, 'OC', 'OC')} sin rubro`,
-    s: `${money(sumARS(sinR))} que no aparece en ningún rubro. Se asignan con un toque.` });
-
-  return A.sort((x, y) => x.orden - y.orden || y.imp - x.imp);
-}
-
-function subaSub(x) {
-  const u = x.ult, b = x.barato;
-  if (b) {
-    const menos = Math.round((1 - b.pu / u.pu) * 100);
-    const ahorro = x.ahorroMes > 0 && aPesosHoy(x.ahorroMes, u.cur) >= 1000 ? `: serían ${money(x.ahorroMes, u.cur)} menos por mes` : '';
-    return `${b.pn} lo tiene ${menos}% más barato${ahorro}.`;
-  }
-  return `Pasó de ${precioTxt(x.prev.pu, u.cur)} a ${precioTxt(u.pu, u.cur)} entre el ${dm(x.prev.t)} y el ${dm(u.t)}.`;
-}
-
-function renderResumen() {
-  if (!FIRMES.length) { $('rx-app').innerHTML = sinOCHtml(); return; }
-  const { todas } = obrasVisibles();
-  calcularSubas();
-  const fin = finHoy();
-  const poco = fin - PRIMERA_OC < RES_USO_MIN * DIA;
-  const l30 = FIRMES.filter(oc => (oc.timestamp || 0) >= fin - 30 * DIA);
-  const lp30 = FIRMES.filter(oc => (oc.timestamp || 0) >= fin - 60 * DIA && (oc.timestamp || 0) < fin - 30 * DIA);
-  const base = poco ? FIRMES : l30;   // lo que cuentan los números de arriba
-  const t = sumARS(base), tp30 = sumARS(lp30);
-  const ini = new Date(PRIMERA_OC);
-
-  let fr;
-  if (poco) {
-    const gO = agrupar(FIRMES, obraKey, (oc, k) => obraLabel(k))[0];
-    const gP = agrupar(FIRMES, PROV_KEY, oc => oc.proveedor?.nombre || '')[0];
-    fr = fraseInicio(`${ini.getDate()} de ${MESES_LG[ini.getMonth()]}`,
-      gO.key === '—' ? null : { n: gO.label, parte: pct(gO.total, t) }, gP.label);
-  } else {
-    const porObra = new Map();
-    const sumar = (l, campo) => l.forEach(oc => {
-      const k = obraKey(oc);
-      if (!porObra.has(k)) porObra.set(k, { n: obraLabel(k), d: 0, p: 0 });
-      porObra.get(k)[campo] += ars(oc) || 0;
-    });
-    sumar(l30, 'd'); sumar(lp30, 'p');
-    fr = fraseVariacion(t, tp30, [...porObra.values()]);
-  }
-  const frase = esc(fr.cuerpo).replace('{M}', `<b class="rx-num">${esc(money(t || tp30))}</b>`) + (fr.explica ? ' ' + esc(fr.explica) : '');
-  const titulo = !poco ? 'Últimos 30 días' : fin - PRIMERA_OC <= 31 * DIA ? 'Tu primer mes' : 'Tus primeros meses';
-
-  const A = alertasResumen(todas);
-  const compara = new Date(PRIMERA_OC + RES_USO_MIN * DIA);
-  // Una recomendación sólo si no hay nada que atender: es la misma del menú (js/consejos.js).
-  const conTip = poco && !A.length && OBRAS.length > 0 && !todas.some(a => a.pres);
-  const mirar = `
-    ${A.length ? `<div class="rx-list">${A.map(x => `
-      <button type="button" class="rx-alert" ${x.attr}><span class="rx-dot rx-dot-${x.cls}" aria-hidden="true"></span>
-        <span class="rx-l"><span class="t">${esc(x.t)}</span><span class="s">${esc(x.s)}</span></span></button>`).join('')}</div>` : ''}
-    ${!poco && !A.length ? '<span class="rx-muted">Nada fuera de lo normal.</span>' : ''}
-    ${poco ? `<p class="rx-muted rx-poco">Todavía es poco para sacar conclusiones. Desde el ${compara.getDate()} de ${MESES_LG[compara.getMonth()]} vas a poder comparar un período contra otro.</p>` : ''}
-    ${conTip ? `<button type="button" class="rx-tipr" data-irtab="obras">${icSvg('bulb')}<span>${esc(voc('Cargale presupuesto a tus centros: Reportes te avisa si el gasto se pasa o va más rápido que el plazo.'))}</span>${icSvg('chevR')}</button>` : ''}`;
-
-  const nCentros = agrupar(base, obraKey, (oc, k) => k).length;
-  const prom = base.length ? t / base.length : 0, promP = lp30.length ? tp30 / lp30.length : 0;
-  const desdeCorto = `desde el ${ini.getDate()} ${MESES[ini.getMonth()]}`;
-  const kpi = (k, v, delta, sub) => `<div class="rx-kpi"><span class="k">${k}</span><span class="v">${esc(v)}</span>${delta}<span class="s">${esc(sub)}</span></div>`;
-  const vsAnt = 'vs. 30 días ant.';
-  const kpis = poco
-    ? kpi('Comprado', money(t), '', desdeCorto) +
-      kpi('OC', String(base.length), '', `en ${nCentros} ${nCentros === 1 ? voc('centro') : voc('centro.p')}`) +
-      kpi('Promedio', money(prom), '', 'por OC')
-    : kpi('Comprado', money(t), tp30 ? deltaHtml(t, tp30) : '', tp30 ? vsAnt : 'últimos 30 días') +
-      kpi('OC', String(base.length), lp30.length ? deltaHtml(base.length, lp30.length, true) : '', lp30.length ? vsAnt : 'últimos 30 días') +
-      kpi('Promedio', money(prom), promP ? deltaHtml(prom, promP, true) : '', promP ? vsAnt : 'por OC');
-
-  // Compras por semana: lo de cada semana, no el acumulado (ése va en Explorar).
-  const lun = new Date(fin - DIA);
-  lun.setDate(lun.getDate() - (lun.getDay() + 6) % 7 - (RES_SEMANAS - 1) * 7);
-  const lSem = FIRMES.filter(oc => (oc.timestamp || 0) >= lun.getTime());
-  GRAF.res = null;
-  if (lSem.length) {
-    const cub = cubetasCon(lun.getTime(), fin, 'semana', lSem);
-    GRAF.res = { cub, sel: null, prefijo: '', ser: [{ label: 'Compras', color: 'var(--rx-bar)',
-      vals: cub.map(c => sumARS(lSem.filter(oc => (oc.timestamp || 0) >= c.ini && (oc.timestamp || 0) < c.fin))) }] };
-  }
-
-  const ult = [...FIRMES].sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0)).slice(0, RES_ULTIMAS);
-  const fila = oc => `<button type="button" class="rx-ocf" data-oc="${esc(oc.nroOC)}">
-      ${avatarHtml(oc.proveedor?.nombre || 'Sin proveedor')}
-      <span class="rx-l"><b class="rx-ell2">${esc(oc.proveedor?.nombre || 'Sin proveedor')}</b><span class="rx-muted rx-ell2">${swObra(obraKey(oc))}${esc(obraLabel(obraKey(oc)))} · ${dm(oc.timestamp)}</span></span>
-      <span class="rx-ocf-r"><b class="rx-num">${esc(money(oc.total, oc.moneda === 'USD' ? 'USD' : 'ARS'))}</b>${facturaPill(oc)}</span></button>`;
-
-  $('rx-app').innerHTML = `
-    <section class="rx-card" aria-label="${esc(titulo)}">
-      <h3>${esc(titulo)}</h3>
-      <p class="rx-lead">${frase}</p>
-      <div class="rx-mirar"><h3>Para mirar</h3>${mirar}</div>
-    </section>
-    <div class="rx-kpis">${kpis}</div>
-    <div class="rx-grid">
-      <section class="rx-card rx-c7" aria-label="Compras por semana">
-        <div class="rx-row"><h3>Compras por semana</h3><span class="rx-muted">${poco ? 'desde tu primera OC' : `últimas ${RES_SEMANAS} semanas`}</span></div>
-        ${GRAF.res ? `<div id="rx-gr-res">${grafInner('res')}</div>` : `<div class="rx-empty">Sin compras en las últimas ${RES_SEMANAS} semanas.</div>`}
-      </section>
-      <section class="rx-card rx-c5" aria-label="Últimas OC">
-        <h3>Últimas OC</h3>
-        <div class="rx-list">${ult.map(fila).join('')}</div>
-      </section>
-    </div>`;
-}
-
-// ---- Sin factura: la lista, agrupada por obra ----
-// La OC sin ningún archivo, pasados 30 días. Las que tienen archivos sin rotular
-// no cuentan: no se puede afirmar que les falte (estadoFacturaOC, firebase.js).
-function ocsSinFactura() {
-  const tope = finHoy() - RES_SINFACT_DIAS * DIA;
-  return FIRMES.filter(oc => (oc.timestamp || 0) < tope && estadoFacturaOC(oc).estado === 'sin')
-    .sort((x, y) => (x.timestamp || 0) - (y.timestamp || 0));
-}
-
-function pintarModalSinFactura() {
-  const l = ocsSinFactura();
-  const grupos = agrupar(l, obraKey, (oc, k) => obraLabel(k));
-  const enSuMoneda = oc => ({ val: x => Number(x.total) || 0, cur: oc.moneda === 'USD' ? 'USD' : 'ARS' });
-  const cuerpo = l.length
-    ? `<div class="rx-muted">${esc(`OC emitidas hace más de ${RES_SINFACT_DIAS} días sin ningún archivo cargado. La factura se carga en Compras → Facturas.`)}</div>` +
-      grupos.map(gr => `<div class="rx-mgrp"><div class="rx-row"><h3>${esc(gr.label)}</h3><span class="rx-muted rx-num">${esc(money(gr.total))}</span></div><div class="rx-list">${
-        l.filter(oc => obraKey(oc) === gr.key).map(oc => ocFila(oc, enSuMoneda(oc))).join('')}</div></div>`).join('')
-    : '<div><b>Listo.</b> <span class="rx-muted">No quedan OC viejas sin factura.</span></div>';
-  MODAL = 'sinfact';
-  abrirModal('Sin factura', l.length ? `${plural(l.length, 'OC', 'OC')} · ${money(sumARS(l))}` : 'Todo al día', cuerpo,
-    l.length ? '<span></span><div class="foc-foot-r"><a class="foc-btn foc-btn--fac" href="facturas.html">Ir a Facturas</a></div>' : '');
-}
-
-// ===================================================
-//  Ventanas de precios
-// ===================================================
-function pintarModalPrecio(i) {
-  const x = SUBAS[i];
+// `x`: una suba (subasDePrecio) o un artículo con su proveedor (precioDeArticulo).
+function pintarModalPrecio(x) {
   if (!x) return;
   const u = x.ult, b = x.barato, cur = u.cur;
   const un = u.unidad ? u.unidad.toLowerCase() : 'unidad';
@@ -378,41 +336,19 @@ function pintarModalPrecio(i) {
     cuanto = `<div class="rx-muted">${esc(b.pn)} lo vendió a ${esc(precioTxt(b.pu, cur))} el ${dm(b.t)}.</div>`;
   }
 
-  const ocs = [u, x.prev].map(c => `
+  const ult2 = [u, x.prev].filter(Boolean).map(c => `
     <div class="rx-ocr"><button type="button" class="rx-ocb" data-oc="${esc(c.oc.nroOC)}">
       <span class="rx-l"><span><b>OC ${esc(c.oc.nroOC)}</b> <span class="rx-muted">· ${dmy(c.t)}</span></span>
-        <span class="rx-muted rx-ell2">${esc(c.oc.obra || 'Sin obra')} · ${esc(nf(c.cant, c.cant % 1 ? 2 : 0))} ${esc(u.unidad ? (c.cant === 1 ? un : unidadPlural(un)) : 'u.')}</span></span>
+        <span class="rx-muted rx-ell2">${esc(c.oc.obra || voc('Sin centro'))} · ${esc(nf(c.cant, c.cant % 1 ? 2 : 0))} ${esc(u.unidad ? (c.cant === 1 ? un : unidadPlural(un)) : 'u.')}</span></span>
       <span class="rx-num">${esc(precioTxt(c.pu, cur))}</span></button></div>`).join('');
 
-  MODAL = 'precio';
+  const cuales = x.todas ? 'todas las compras' : `las compras de los últimos ${RES_PRECIO_VENTANA / 30} meses`;
   abrirModal(`Precio por ${un}`, mayus(corto(u.desc, 80)), `
     <div class="rx-row"><div class="rx-l"><span class="rx-k">${esc(u.pn)}</span><span class="rx-big rx-big2">${esc(precioTxt(u.pu, cur))}</span></div>
-      <span class="rx-pill rx-warn">+${Math.round(x.dif * 100)}% desde el ${dm(x.prev.t)}</span></div>
+      ${x.prev && Math.round(x.dif * 100) ? `<span class="rx-pill ${x.dif > 0 ? 'rx-warn' : 'rx-ok'}">${x.dif > 0 ? '+' : '−'}${Math.abs(Math.round(x.dif * 100))}% desde el ${dm(x.prev.t)}</span>` : ''}</div>
     <div class="rx-chart">${svg}</div>
     ${cuanto}
-    ${b ? `<div class="rx-muted">${esc(b.pn)}: último precio el ${dmy(b.t)}, en la OC ${esc(b.oc.nroOC)}. Se comparan las compras de los últimos ${RES_PRECIO_VENTANA / 30} meses, en la misma moneda y unidad.</div>`
-      : `<div class="rx-muted">Ningún otro proveedor lo vendió más barato en los últimos ${RES_PRECIO_VENTANA / 30} meses.</div>`}
-    <div class="rx-mgrp"><h3>Las dos últimas compras</h3><div class="rx-list">${ocs}</div></div>`);
-}
-
-function pintarModalPrecios() {
-  MODAL = 'precios';
-  abrirModal('Precios', plural(SUBAS.length, 'suba de 10% o más', 'subas de 10% o más'), `
-    <div class="rx-muted">La última compra de cada artículo en los últimos ${RES_PRECIO_RECIENTE} días, contra la anterior al mismo proveedor.</div>
-    <div class="rx-list">${SUBAS.map((x, i) => `
-      <button type="button" class="rx-alert" data-precio="${i}"><span class="rx-dot rx-dot-warn" aria-hidden="true"></span>
-        <span class="rx-l"><span class="t">${esc(mayus(corto(x.ult.desc)))} subió ${Math.round(x.dif * 100)}% en ${esc(x.ult.pn)}</span><span class="s">${esc(subaSub(x))}</span></span></button>`).join('')}</div>`);
-}
-
-// Clicks del Resumen (en la página y en la ventana). Devuelve true si eran suyos.
-function onClickResumen(e) {
-  const b = e.target.closest('[data-precio],[data-precios],[data-sinfact],[data-irtab],[data-rubro]');
-  if (!b) return false;
-  const d = b.dataset;
-  if (d.sinfact) { pintarModalSinFactura(); return true; }
-  if (d.irtab)   { irA({ tab: d.irtab, ficha: null, rsel: null }); return true; }
-  if (d.rubro)   { irA({ ficha: d.ficha, rsel: d.rubro }); return true; }
-  if (d.precios) pintarModalPrecios();
-  else pintarModalPrecio(Number(d.precio));
-  return true;
+    ${b ? `<div class="rx-muted">${esc(b.pn)}: último precio el ${dmy(b.t)}, en la OC ${esc(b.oc.nroOC)}. Se comparan ${cuales}, en la misma moneda y unidad.</div>`
+      : `<div class="rx-muted">${x.todas ? 'Ningún otro proveedor lo vendió más barato.' : `Ningún otro proveedor lo vendió más barato en los últimos ${RES_PRECIO_VENTANA / 30} meses.`}</div>`}
+    <div class="rx-mgrp"><h3>${x.prev ? 'Las dos últimas compras' : 'La única compra'}</h3><div class="rx-list">${ult2}</div></div>`);
 }

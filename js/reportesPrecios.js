@@ -1,29 +1,19 @@
 /* ===================================================
-   Leva — Reportes → Explorar: precios de lo que se busca
+   VIMECO OC — Reportes: precios de lo que se busca
    reportesPrecios.js
 
-   Buscando un artículo, una tarjeta por artículo con lo que le cobró cada
-   proveedor y cómo cambió en el tiempo. Mira todas las compras, no sólo las del
-   período: con una sola compra por mes no habría nada que comparar. Respeta los
-   filtros de Explorar y compara sólo en la misma moneda y unidad.
+   Buscando un artículo, qué le cobró cada proveedor la última vez, del más barato
+   al más caro; tocando uno, cómo cambió su precio. Mira todas las compras, no sólo
+   las del período ni las de la obra elegida: con una sola compra por mes no habría
+   nada que comparar. Compara sólo en la misma moneda y unidad.
    =================================================== */
 
-const PRECIOS_ARTICULOS = 4;   // artículos antes de «Ver todos»
-const PRECIOS_PROVS = 4;       // proveedores de cada artículo antes de «Ver todos»
-const PRECIOS_COMPRAS = 5;     // compras del proveedor elegido
-const PRECIOS_COINCIDENCIAS = 3;   // por tipo, en «proveedor, obra, responsable»
+const PRECIOS_ARTICULOS = 3;   // artículos antes de «Ver los N»
+const PRECIOS_PROVS = 5;       // proveedores de cada artículo antes de «Ver los N»
 
 // ===================================================
 //  Lógica (sin DOM; tests/precios.test.js)
 // ===================================================
-
-// De qué tamaño son los cortes del acumulado, según los días que hay para mostrar.
-function granoPara(dias) {
-  if (dias <= 21) return 'dia';
-  if (dias <= 91) return 'semana';
-  if (dias <= 200) return 'quincena';
-  return 'mes';
-}
 
 // Los renglones que explican la búsqueda: algún término tiene que estar en el artículo y el
 // resto, en el artículo o en la OC («cemento corralon» es el cemento de Corralón; «corralon»
@@ -91,96 +81,35 @@ function frasePrecio(a, fmt, fecha) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { granoPara, renglonCoincide, preciosArticulos, frasePrecio };
+  module.exports = { renglonCoincide, preciosArticulos, frasePrecio };
 }
 
 // ===================================================
-//  Tarjetas
+//  En el buscador
 // ===================================================
-// El gráfico resalta al proveedor elegido; los demás quedan de fondo, en gris. Un color por
-// proveedor se confundiría con los de las obras, y no alcanzarían.
-function precioGraf(a, foco) {
-  if (a.compras.length < 2) return '';
-  const ts = a.compras.map(c => c.t), vals = a.compras.map(c => c.pu);
-  const minT = Math.min(...ts), maxT = Math.max(...ts), mn0 = Math.min(...vals), mx0 = Math.max(...vals);
-  const pad = (mx0 - mn0) * .15 || mx0 * .1;
-  const mn = Math.max(0, mn0 - pad), mx = mx0 + pad;
-  const x = t => maxT > minT ? 3 + (t - minT) / (maxT - minT) * 94 : 50;
-  const y = v => (v - mn) / (mx - mn) * 100;
-  const fx = v => v.toFixed(2);
-  const orden = [...a.provs.filter(p => p !== foco), foco];
-  const lineas = orden.filter(p => p.compras.length > 1).map(p =>
-    `<path class="rx-pr-l${p === foco ? ' on' : ''}" d="M${p.compras.map(c => fx(x(c.t)) + ' ' + fx(100 - y(c.pu))).join(' L')}"/>`).join('');
-  const puntos = orden.flatMap(p => p.compras.map(c =>
-    `<span class="rx-pr-dot${p === foco ? ' on' : ''}" style="left:${fx(x(c.t))}%;bottom:${fx(y(c.pu))}%"></span>`)).join('');
-  const marca = (v, arriba) => `<span class="rx-gr-g" style="bottom:${fx(y(v))}%"></span><span class="rx-gr-top" style="bottom:${fx(y(v))}%;${arriba ? '' : 'transform:translateY(100%)'}">${esc(precioTxt(v, a.cur))}</span>`;
-  return `<div class="rx-pr-plot" role="img" aria-label="${esc(`Precio de ${a.desc} en cada compra, del ${dmy(minT)} al ${dmy(maxT)}`)}">
-      ${marca(mx0, true)}${mn0 < mx0 ? marca(mn0, false) : ''}
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lineas}</svg>${puntos}
-    </div>
-    <div class="rx-legend"><span>${dm(minT)}</span><span>${dm(maxT)}</span></div>`;
-}
-
-function articuloHtml(a, terms) {
-  const un = a.unidad ? a.unidad.toLowerCase() : 'unidad';
-  const barato = a.provs[0], ultimaCompra = a.compras[a.compras.length - 1];
-  // Elegido: el que tocó la persona; si no, a quien se le compró por última vez.
-  const foco = a.provs.find(p => p.p === EX.artFoco[a.key]) || a.provs.find(p => p.p === ultimaCompra.p);
-  const abierto = EX.artProvs[a.key];
-  const vis = abierto ? a.provs : a.provs.filter((p, i) => i < PRECIOS_PROVS || p === foco);
-  const fila = p => {
-    const sobre = Math.round((p.ult.pu / barato.ult.pu - 1) * 100);
-    const tag = a.provs.length < 2 ? '' : !sobre ? '<span class="rx-pill rx-ok">Más barato</span>' : `<span class="rx-pill rx-off">+${sobre}%</span>`;
-    const cambio = p.dif === null || !Math.round(p.dif * 100) ? '' : ` · ${p.dif > 0 ? '↑' : '↓'} ${Math.abs(Math.round(p.dif * 100))}%`;
-    return `<button type="button" class="rx-prr${p === foco ? ' sel' : ''}" data-art="${esc(a.key)}" data-foco="${esc(p.p)}" aria-pressed="${p === foco}">
-      <span class="rx-l"><b class="rx-ell2">${esc(p.pn)}</b><span class="rx-muted">${dm(p.ult.t)} · ${plural(p.compras.length, 'compra', 'compras')}${cambio}</span></span>
-      <span class="rx-ocf-r"><b class="rx-num">${esc(precioTxt(p.ult.pu, a.cur))}</b>${tag}</span></button>`;
-  };
-  const trayecto = () => {
-    const c = foco.compras, u = c[c.length - 1];
-    if (c.length < 2) return `${foco.pn}: una sola compra, el ${dmy(u.t)}.`;
-    const v = Math.round((u.pu / c[0].pu - 1) * 100);
-    return `${foco.pn}: de ${precioTxt(c[0].pu, a.cur)} a ${precioTxt(u.pu, a.cur)} desde el ${dm(c[0].t)}${v ? ` (${v > 0 ? '+' : '−'}${Math.abs(v)}%)` : ''}.`;
-  };
-  const compras = [...foco.compras].reverse().slice(0, PRECIOS_COMPRAS);
-  return `<section class="rx-card" aria-label="${esc(a.desc)}">
-      <div class="rx-l"><h3>${resaltarTxt(a.desc, terms, esc)}</h3><span class="rx-muted">Por ${esc(un)}${a.cur === 'USD' ? ', en dólares' : ''}</span></div>
-      <p class="rx-pr-f">${esc(frasePrecio(a, v => precioTxt(v, a.cur), dm))}</p>
-      ${a.provs.length > 1 ? `<div class="rx-pr-ps">${vis.map(fila).join('')}</div>
-        ${a.provs.length > PRECIOS_PROVS ? `<button type="button" class="rx-mas" data-art-provs="${esc(a.key)}">${abierto ? 'Ver menos' : `Ver los ${a.provs.length} proveedores`}</button>` : ''}` : ''}
-      ${a.compras.length > 1 ? `${precioGraf(a, foco)}<span class="rx-muted">${esc(trayecto())}</span>` : ''}
-      <div class="rx-mgrp"><span class="rx-k">Compras a ${esc(foco.pn)}</span>
-        <div class="rx-list">${compras.map(c => `<button type="button" class="rx-ocb rx-prc" data-oc="${esc(c.oc.nroOC)}">
-          <span class="rx-l"><span class="rx-ell2">${dmy(c.t)}</span><span class="rx-muted rx-ell2">${swObra(obraKey(c.oc))}${esc(obraLabel(obraKey(c.oc)))}</span></span>
-          <span class="rx-num">${esc(precioTxt(c.pu, c.cur))}</span></button>`).join('')}</div>
-      </div>
-    </section>`;
-}
+let ARTS = [];   // los artículos de la última búsqueda (los lee la ventana de un precio)
 
 // Las tarjetas de lo buscado. Vacío si no se buscó un artículo.
-function preciosHtml(ocs, terms) {
-  const arts = preciosArticulos(ocs, terms, { norm: normDesc, normTxt, prov: PROV_KEY });
-  if (!arts.length) return '';
-  const vis = EX.artTodos ? arts : arts.slice(0, PRECIOS_ARTICULOS);
-  return `<div class="rx-row rx-pr-h"><h3>Precios</h3><span class="rx-muted">de todas las compras, sin importar el período</span></div>
-    ${vis.map(a => articuloHtml(a, terms)).join('')}
-    ${arts.length > PRECIOS_ARTICULOS ? `<button type="button" class="rx-mas" data-art-todos="1">${EX.artTodos ? 'Ver menos artículos' : `Ver los ${arts.length} artículos`}</button>` : ''}`;
+function preciosHtml(terms) {
+  ARTS = preciosArticulos(FIRMES, terms, { norm: normDesc, normTxt, prov: PROV_KEY });
+  const vis = EX.todos.arts ? ARTS : ARTS.slice(0, PRECIOS_ARTICULOS);
+  return vis.map((a, i) => {
+    const mn = a.provs[0].ult.pu, mx = a.provs[a.provs.length - 1].ult.pu, todos = EX.todos['art' + i] || a.provs.length <= PRECIOS_PROVS + 1;
+    const f = v => precioTxt(v, a.cur);
+    return `<div class="rx-art"><b>${resaltarTxt(mayus(a.desc), terms, esc)}</b> <span class="rx-s">por ${esc(a.unidad ? a.unidad.toLowerCase() : 'unidad')}${a.cur === 'USD' ? ', en dólares' : ''}</span>
+      ${a.compras.length > 1 ? `<p class="rx-s">${esc(frasePrecio(a, f, dm))}</p>` : ''}
+      ${(todos ? a.provs : a.provs.slice(0, PRECIOS_PROVS)).map(p => `<button type="button" class="ln2" data-pz-art="${esc(a.key)}" data-pz-prov="${esc(p.p)}" title="Ver cómo cambió el precio">
+        <span class="${a.provs.length > 1 && p.ult.pu === mn && mn < mx ? 'rx-bien' : ''}">${esc(p.pn)}</span>${a.provs.length > 1 ? barra(p.ult.pu / mx * 100) : '<span></span>'}<b class="d">${esc(f(p.ult.pu))}</b><span class="rx-s fe">el ${dm(p.ult.t)}</span></button>`).join('')}
+      ${todos ? '' : `<button type="button" class="rx-lk" data-todos="art${i}">Ver los ${a.provs.length} proveedores</button>`}</div>`;
+  }).join('') + (vis.length < ARTS.length ? `<button type="button" class="rx-lk" data-todos="arts">Ver los ${ARTS.length} artículos</button>` : '');
 }
 
-// Lo buscado como proveedor, obra, persona o equipo: tocarlo filtra toda la pestaña.
-function coincidenciasHtml(terms) {
-  const dice = t => { const n = normTxt(t); return terms.every(x => n.includes(x)); };
-  const tipos = [
-    ['prov', 'Proveedor', PROV_KEY, oc => oc.proveedor?.nombre || ''],
-    ['obra', voc('Centro'), obraKey, oc => obraLabel(obraKey(oc))],
-    ['resp', 'Responsable', respKey, respLabel],
-  ];
-  if (vocActivos()) tipos.push(['equipo', voc('Activo'), oc => oc.equipo?.codigo || '—', oc => equipoLabel(oc.equipo)]);
-  const filas = tipos.flatMap(([campo, tipo, key, label]) =>
-    agrupar(FIRMES, key, label).filter(g => g.key !== '—' && g.label && dice(g.label)).slice(0, PRECIOS_COINCIDENCIAS).map(g => `
-      <button type="button" class="rx-ocf" data-ir-f="${campo}" data-ir-k="${esc(g.key)}">
-        ${campo === 'prov' ? avatarHtml(g.label) : campo === 'obra' ? `<span class="rx-co-sw">${swObra(g.key)}</span>` : ''}
-        <span class="rx-l"><span class="rx-k">${esc(tipo)}</span><b class="rx-ell2">${resaltarTxt(g.label, terms, esc)}</b></span>
-        <span class="rx-ocf-r"><b class="rx-num">${esc(money(g.total))}</b><span class="rx-muted">${plural(g.n, 'OC', 'OC')}</span></span></button>`));
-  return filas.length ? `<section class="rx-card" aria-label="Coincidencias"><div class="rx-list">${filas.join('')}</div></section>` : '';
+// Un artículo en un proveedor, con la forma de una suba (pintarModalPrecio).
+function precioDeArticulo(key, prov) {
+  const a = ARTS.find(x => x.key === key), p = a && a.provs.find(x => x.p === prov);
+  if (!p) return null;
+  const barato = a.provs[0].ult.pu < p.ult.pu ? a.provs[0].ult : null;
+  const cantMes = p.compras.filter(c => c.t >= Date.now() - RES_PRECIO_MES * DIA).reduce((s, c) => s + c.cant, 0) / (RES_PRECIO_MES / 30);
+  return { ult: p.ult, prev: p.compras[p.compras.length - 2] || null, dif: p.dif, barato, cantMes,
+    ahorroMes: barato ? cantMes * (p.ult.pu - barato.pu) : 0, serie: p.compras, todas: true };
 }

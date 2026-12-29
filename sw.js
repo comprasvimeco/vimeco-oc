@@ -90,6 +90,7 @@ const STATIC_ASSETS = [
   BASE + '/js/reportesPrecios.js',
   BASE + '/js/vocabulario.js',
   BASE + '/js/reportesResumen.js',
+  BASE + '/js/reportesDetalle.js',
   BASE + '/js/presupuesto.js',
   BASE + '/js/resumenPDF.js',
   BASE + '/js/dolar.js',

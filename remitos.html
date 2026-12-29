@@ -56,7 +56,7 @@
 
     /* ---- Buscador y pestañas con contador ---- */
     .rv-search { width: 100%; border-radius: 12px; margin-bottom: .6rem; }
-    .rv-tabs { display: flex; gap: .35rem; margin-bottom: .8rem; flex-wrap: wrap; align-items: center; }
+    .rv-tabs { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; }
     .rv-tab { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--gray-200); background: var(--white); color: var(--gray-600);
       border-radius: 999px; padding: .34rem .8rem; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
     .rv-tab .icon { width: 13px; height: 13px; }
@@ -65,7 +65,48 @@
     .rv-tab[data-filtro="pendientes"]:not(.active) b { background: #fde6e6; color: #b02a2a; }
     .rv-tab.active { background: var(--primary-dark); border-color: var(--primary-dark); color: #fff; }
     .rv-tab.active b { background: rgba(255,255,255,.17); color: #fff; }
-    .rv-tsep { width: 1px; height: 20px; background: var(--gray-300); margin: 0 .15rem; }
+    /* Arriba, qué se mira: las OC que esperan entrega o los remitos ya cargados. Abajo, el filtro de las OC. */
+    .rv-filtros { margin-bottom: .8rem; }
+    .rv-vistas { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 12px; background: var(--gray-100); margin-bottom: .6rem; }
+    .rv-vistas .rv-tab { justify-content: center; border: 0; background: none; border-radius: 10px; padding: .5rem .6rem; font-size: .84rem; }
+    .rv-vistas .rv-tab.active { background: var(--white); color: var(--primary-dark); box-shadow: var(--shadow-sm); }
+    .rv-vistas .rv-tab.active b { background: #fbeedd; color: #8a4f0d; }
+    .rv-vistas .rv-tab .icon { width: 15px; height: 15px; }
+    .rv-tabs.hidden { display: none; }
+    .rv-mes { padding: .5rem .85rem; font-size: .74rem; font-weight: 700; color: var(--gray-500); background: var(--gray-100); border-bottom: 1px solid var(--gray-200); }
+    #rem-oc-list .rv-row[data-nro] { cursor: pointer; }
+    .rv-chev { width: 30px; height: 34px; border: 0; background: none; padding: 0; color: var(--gray-500); display: grid; place-items: center; cursor: pointer; flex: none; }
+    .rv-chev .icon { width: 17px; height: 17px; transition: transform .15s; }
+    .rv-chev[aria-expanded="true"] .icon { transform: rotate(90deg); }
+    /* Entregas de una OC, desplegadas en su renglón: un paso por remito, del primero al último */
+    .ent { grid-column: 1 / -1; background: var(--gray-100); border-radius: 12px; padding: .3rem .85rem; cursor: default; }
+    .ent-lista { list-style: none; margin: 0; padding: 0; }
+    .ent-paso { padding: .7rem 0; border-bottom: 1px solid var(--gray-200); }
+    .ent-paso:last-child { border-bottom: 0; }
+    .ent-falta { padding: .7rem 0; border-top: 1px solid var(--gray-200); }
+    .ent-h { display: flex; justify-content: space-between; gap: .75rem; font-size: .88rem; color: var(--gray-700); }
+    .ent-suma { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .ent-s { font-size: .76rem; color: var(--gray-500); margin: .1rem 0 .3rem; }
+    .ent-s .icon { width: 13px; height: 13px; vertical-align: -2px; }
+    .ent-it { display: flex; justify-content: space-between; gap: 1rem; font-size: .82rem; color: var(--gray-700); padding: .12rem 0; }
+    .ent-it b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .ent-mas { border: 0; background: none; font: inherit; cursor: pointer; padding: .35rem 0; font-size: .78rem; font-weight: 700; color: var(--primary); }
+    .rv-listos { border-top: 1px solid var(--gray-200); }
+    .rv-listos summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: .35rem; padding: .6rem 0; font-size: .82rem; font-weight: 700; color: var(--gray-500); }
+    .rv-listos summary::-webkit-details-marker { display: none; }
+    .rv-listos summary .icon { width: 15px; height: 15px; transition: transform .15s; }
+    .rv-listos[open] summary .icon { transform: rotate(90deg); }
+    .ent-pie { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; margin-top: .45rem; }
+    .ent-tot { font-size: .76rem; color: var(--gray-500); font-variant-numeric: tabular-nums; margin-left: auto; }
+    .ent-b { display: flex; gap: .35rem; flex-wrap: wrap; }
+    .ent-b .foc-btn { padding: .35rem .7rem; font-size: .76rem; }
+    .rv-row--rem { grid-template-columns: 34px minmax(0, 1.2fr) minmax(0, 1.3fr) 118px auto; }
+    .rv-row--rem[data-key] { cursor: pointer; }
+    .rv-row--rem[data-key]:hover { background: var(--gray-100); }
+    .rv-foto-ya { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; font-size: .82rem; font-weight: 600; color: var(--gray-700); }
+    .rv-foto-ya > div { display: flex; gap: .4rem; width: 100%; }
+    .rv-foto-ya .foc-btn { flex: 1; justify-content: center; }
+    .rv-foto-ya.hidden { display: none; }
 
     /* ---- Lista compacta: un renglón por OC (o por remito) ---- */
     .rv-panel { background: var(--white); border-radius: 14px; box-shadow: var(--shadow-sm); overflow: hidden; }
@@ -132,7 +173,8 @@
       .rv-corto { display: inline; }
       .rv-tabs { flex-wrap: nowrap; overflow-x: auto; gap: .3rem; scrollbar-width: none; }
       .rv-tabs::-webkit-scrollbar { display: none; }
-      .rv-tab { padding: .3rem .6rem; font-size: .76rem; gap: .3rem; flex: none; }
+      .rv-tabs .rv-tab { padding: .3rem .6rem; font-size: .76rem; gap: .3rem; flex: none; }
+      .rv-row--rem { grid-template-columns: 34px minmax(0, 1fr) auto; }
       .rv-add { width: 34px; height: 34px; padding: 0; justify-content: center; }
     }
 
@@ -278,12 +320,16 @@
         <div class="hist-offline-notice hidden" id="rem-sync-warn"></div>
 
         <input type="search" id="rem-search" class="hist-search rv-search" placeholder="Buscar por artículo, proveedor, obra, responsable o N° OC…">
-        <div class="rv-tabs" id="rem-filtro">
+        <div class="rv-filtros" id="rem-filtro">
+          <div class="rv-vistas">
+            <button type="button" class="rv-tab active" id="rv-vista-oc"><svg class="icon" viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Entregas por OC</button>
+            <button type="button" class="rv-tab" data-filtro="remitos"><svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Remitos cargados <b></b></button>
+          </div>
+          <div class="rv-tabs" id="rv-chips">
           <button type="button" class="rv-tab active" data-filtro="pendientes">Pendientes <b></b></button>
           <button type="button" class="rv-tab" data-filtro="entregadas">Entregadas <b></b></button>
           <button type="button" class="rv-tab" data-filtro="todas">Todas <b></b></button>
-          <span class="rv-tsep"></span>
-          <button type="button" class="rv-tab" data-filtro="remitos"><svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Remitos cargados <b></b></button>
+          </div>
         </div>
         <div class="rv-list" id="rem-oc-list"><div class="rv-panel"><div class="rv-vacio">Cargando OC…</div></div></div>
       </div>
@@ -336,6 +382,14 @@
             <div class="rv-drop-btns">
               <button type="button" class="foc-btn foc-btn--amb hidden" id="btn-rem-camera"><svg class="icon" viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>Sacar foto</button>
               <button type="button" class="foc-btn foc-btn--ambl" id="btn-rem-archivo"><svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>Elegir archivo</button>
+            </div>
+          </div>
+
+          <div class="rv-foto-ya hidden" id="rv-foto-ya">
+            <span>La foto ya está archivada.</span>
+            <div>
+              <button type="button" class="foc-btn foc-btn--pdf" id="btn-foto-ver">Ver foto</button>
+              <button type="button" class="foc-btn foc-btn--clear" id="btn-foto-cambiar">Cambiar</button>
             </div>
           </div>
 

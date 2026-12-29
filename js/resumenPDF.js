@@ -3,8 +3,8 @@
    resumenPDF.js
 
    Documento A4 apaisado con el resumen de compras de un rango de fechas:
-   franja de totales, top obras / top proveedores y el listado de las OC
-   emitidas en el período (el mismo que se ve en pantalla, buscador incluido).
+   franja de totales, la curva de lo comprado, obras y proveedores del período
+   y el listado de las OC (el mismo que se ve en pantalla, buscador incluido).
 
    No sabe nada de monedas ni de conversiones: recibe todo ya formateado
    desde reportes.js (ver el contrato en generateResumenBlob).
@@ -39,15 +39,16 @@ const ROW_H = 5.6;
 // ─── API ─────────────────────────────────────────────
 
 /*  data = {
-      rango:      'Semana del 01/09 al 07/09 de 2026',
-      subrango:   '01/09/2026 – 07/09/2026',
-      moneda:     'ARS' | 'USD',
+      rango:      'Nave Industrial · Últimos 6 meses · al 02/11/2026',
+      archivo:    'Nave Industrial últimos 6 meses',   // para el nombre del archivo
       notas:      ['...'],                        // pie del documento
       kpis:       [{ lbl, val, sub }],            // hasta 5
-      topObras:   [{ label, val, pct }],
+      curva:      { titulo, miles, cortes: [{ x, v }] } | null,   // el último corte está en curso
+      topObras:   [{ label, val, pct, uso, plazo }],   // uso y plazo: '85%' o ''
       topProv:    [{ label, val, pct }],
       ocs:        [{ fecha, nroOC, proveedor, obra, equipo, responsable, importe }],
-      totalStr:   '$ 8.400.000',
+      totalStr:   '$ 8.400.000',                  // de todo el período
+      totalLista: '$ 2.100.000',                  // de las OC listadas
       generado:   '01/09/2026 14:32'
     }  */
 function buildResumenDoc(data) {
@@ -60,8 +61,9 @@ function buildResumenDoc(data) {
 
   let y = drawResHeader(doc, data);
   y = drawKpis(doc, data, y + 4);
+  y = drawCurva(doc, data, y);
   y = drawTops(doc, data, y + 5);
-  drawTabla(doc, data, y + 5);
+  drawTabla(doc, data, y + 8);
   drawPies(doc, data);
 
   return doc;
@@ -72,7 +74,7 @@ function generateResumenBlob(data) {
 }
 
 function resumenFileName(data) {
-  const r = String(data.subrango || '').trim().replace(/\s+/g, '_').replace(/[/–]/g, '_');
+  const r = String(data.archivo || '').replace(/[\\/:*?"<>|]+/g, ' ').trim().replace(/\s+/g, '_');
   return `Resumen_compras_${r || 'periodo'}.pdf`;
 }
 
@@ -157,6 +159,66 @@ function drawKpis(doc, data, y) {
   return y + H;
 }
 
+// ─── Curva de lo comprado ────────────────────────────
+// La misma de la pantalla (curvaSvg, en reportes.js): no se pasa de los valores y el
+// último tramo va punteado, porque ese mes o esa semana todavía no terminó.
+function drawCurva(doc, data, y) {
+  const c = data.curva, cortes = (c && c.cortes) || [];
+  if (cortes.length < 2) return y;
+  y += 5;
+  const n = cortes.length, H = 34, x0 = RP.ml, base = y + H - 6, alto = H - 17;
+  const mx = Math.max(...cortes.map(k => k.v), 1), paso = RP.cw / n;
+  const p = cortes.map((k, i) => [x0 + (i + .5) * paso, base - k.v / mx * alto]);
+
+  doc.setDrawColor(...RC.borde);
+  doc.setLineWidth(0.3);
+  doc.rect(x0, y, RP.cw, H, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...RC.azul);
+  doc.text(String(c.titulo || '').toUpperCase(), x0 + 3, y + 4.6);
+  doc.setLineWidth(0.2);
+  doc.line(x0 + 3, base, x0 + RP.cw - 3, base);
+
+  const d = p.slice(1).map((q, i) => (q[1] - p[i][1]) / (q[0] - p[i][0]));
+  const t = p.map((_, i) => i === 0 || i >= n - 2 || d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]));
+  // doc.lines() pide cada tramo relativo a su punto de partida.
+  const tramo = i => {
+    const w = p[i][0] - p[i - 1][0], h = p[i][1] - p[i - 1][1];
+    return [w / 3, t[i - 1] * w / 3, w * 2 / 3, h - t[i] * w / 3, w, h];
+  };
+  const firmes = p.slice(1, n - 1).map((_, i) => tramo(i + 1));
+  if (firmes.length) {
+    const ult = p[n - 2];
+    doc.setFillColor(232, 238, 245);
+    doc.lines([[0, p[0][1] - base], ...firmes, [0, base - ult[1]]], p[0][0], base, [1, 1], 'F', true);
+  }
+  doc.setDrawColor(...RC.azul);
+  doc.setLineWidth(0.5);
+  if (firmes.length) doc.lines(firmes, p[0][0], p[0][1], [1, 1], 'S', false);
+  doc.setLineDashPattern([1.2, 1], 0);
+  doc.lines([tramo(n - 1)], p[n - 2][0], p[n - 2][1], [1, 1], 'S', false);
+  doc.setLineDashPattern([], 0);
+
+  // Con muchos cortes los rótulos se pisan: uno cada tantos, contando desde el último.
+  const cada = Math.ceil(n / 18);
+  const dec = c.miles || mx >= 1e9 ? 0 : 1;
+  cortes.forEach((k, i) => {
+    if ((n - 1 - i) % cada) return;
+    doc.setFillColor(...RC.azul);
+    doc.circle(p[i][0], p[i][1], 0.7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(...RC.azul);
+    const v = k.v ? (k.v / (c.miles ? 1e3 : 1e6)).toLocaleString('es-AR', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : '0';
+    doc.text(v, p[i][0], p[i][1] - 1.8, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(120, 128, 138);
+    doc.text(String(k.x), p[i][0], base + 4, { align: 'center' });
+  });
+  return y + H;
+}
+
 // ─── Top obras / top proveedores ─────────────────────
 function drawTops(doc, data, y) {
   const cols = [
@@ -183,6 +245,12 @@ function drawTops(doc, data, y) {
     doc.setFontSize(7.5);
     doc.setTextColor(...RC.blanco);
     doc.text(col.titulo.toUpperCase(), x + 3, y + 4.1);
+    // Con presupuesto: cuánto se gastó de él y cuánto pasó del plazo.
+    const conUso = col.rows.some(r => r.uso), conPlazo = col.rows.some(r => r.plazo);
+    const extra = [conUso && ['Gastado', 'uso'], conPlazo && ['Plazo', 'plazo']].filter(Boolean);
+    const corre = extra.length * 15;
+    doc.setFontSize(6.5);
+    extra.forEach(([h], e) => doc.text(h, x + w - 3 - (extra.length - 1 - e) * 15, y + 4.1, { align: 'right' }));
 
     col.rows.forEach((r, j) => {
       const ry = y + 6 + j * 5;
@@ -190,13 +258,15 @@ function drawTops(doc, data, y) {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
       doc.setTextColor(...RC.negro);
-      doc.text(fit(doc, r.label, w - 58), x + 3, ry + 3.6);
+      doc.text(fit(doc, r.label, w - 58 - corre), x + 3, ry + 3.6);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(...RC.azul);
-      doc.text(String(r.val), x + w - 18, ry + 3.6, { align: 'right' });
+      doc.text(String(r.val), x + w - 18 - corre, ry + 3.6, { align: 'right' });
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(120, 128, 138);
-      doc.text(String(r.pct), x + w - 3, ry + 3.6, { align: 'right' });
+      doc.text(String(r.pct), x + w - 3 - corre, ry + 3.6, { align: 'right' });
+      doc.setTextColor(...RC.negro);
+      extra.forEach(([, k], e) => doc.text(String(r[k] || '—'), x + w - 3 - (extra.length - 1 - e) * 15, ry + 3.6, { align: 'right' }));
     });
   });
 
@@ -262,7 +332,7 @@ function drawTabla(doc, data, y) {
   doc.setTextColor(...RC.blanco);
   doc.text(`TOTAL · ${data.ocs.length} OC`, RP.ml + 3, y + 4.7);
   doc.setFontSize(10);
-  doc.text(String(data.totalStr || ''), RP.ml + RP.cw - 3, y + 4.8, { align: 'right' });
+  doc.text(String(data.totalLista || data.totalStr || ''), RP.ml + RP.cw - 3, y + 4.8, { align: 'right' });
 }
 
 function drawTablaHead(doc, xs, y) {
@@ -294,7 +364,7 @@ function drawPies(doc, data) {
     doc.setFontSize(6.5);
     doc.setTextColor(120, 128, 138);
     doc.text(fit(doc, `VIMECO S.A. · CUIT ${RV.cuit} · generado el ${data.generado}`, 150), RP.ml, y);
-    if (notas) doc.text(fit(doc, notas, 180), RP.ml, y + 3.2);
+    if (notas) doc.text(fit(doc, notas, RP.cw), RP.ml, y + 3.2);
     doc.text(`Página ${p} de ${total}`, RP.ml + RP.cw, y, { align: 'right' });
   }
 }

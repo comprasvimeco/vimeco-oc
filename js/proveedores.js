@@ -794,7 +794,7 @@ function enlazar() {
   $('btn-back').addEventListener('click', () => {
     const m = $('pv-main').classList;
     if ((m.contains('ver-ficha') || m.contains('ver-art')) && innerWidth < 1000) volverALista();
-    else window.location.href = 'menu.html';
+    else vimecoVolver('menu.html');
   });
   window.addEventListener('popstate', e => {
     const st = e.state || {};

@@ -80,7 +80,7 @@ async function salir(url) {
     if (!ok) return;
     base = snapshot();   // para que no salte el aviso del navegador
   }
-  window.location.href = url;
+  vimecoVolver(url);
 }
 
 // ---- Cabecera ----
