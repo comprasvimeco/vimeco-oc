@@ -524,12 +524,16 @@
   // Las OC de una carpeta que se ven, en orden.
   const listaDe = f => ordenar([...ocs.values()].filter(o => claveOC(o, st.v) === f && (!st.inc || incompleta(o))));
 
-  // En las listas, sólo lo que pide atención: el estado o lo que falta. Una OC
-  // completa no dice nada.
+  // En las listas, un ícono por documento: con color si está, punteado si falta.
+  // Las anuladas o sin emitir no esperan nada: llevan su estado en palabras.
+  const ICONO_DOC = { oc: 'fileCheck', presupuesto: 'calc', factura: 'receipt', remito: 'truck' };
   function aviso(o) {
     if (CERRADA.includes(o.estado)) return `<span class="ar-av ${o.estado === 'pendiente' ? '' : 'ar-av--no'}">${esc(o.estado.charAt(0).toUpperCase() + o.estado.slice(1))}</span>`;
-    const f = !docsDe(o, 'factura').length, r = !docsDe(o, 'remito').length;
-    return f || r ? `<span class="ar-av">Falta ${f && r ? 'factura y remito' : f ? 'factura' : 'remito'}</span>` : '';
+    // El PDF de la OC y algunos presupuestos se conocen recién al listar la carpeta de Drive.
+    const c = o.folder && _carpetas.get(o.folder), duda = !o.folder || (c && c.files) ? '' : c && c.error ? 'no se pudo mirar en Drive' : 'buscándolo en Drive';
+    const est = DOCS.map(([t, n]) => [t, n, docsDe(o, t).length > 0]);
+    const txt = est.map(([t, n, si]) => n + ': ' + (si ? 'está' : (t === 'oc' || t === 'presupuesto') && duda || 'falta')).join(' · ');
+    return `<span class="ar-docs" role="img" title="${txt}" aria-label="${txt}">${est.map(([t, , si]) => `<i class="${t}${si ? ' on' : ''}">${icSvg(ICONO_DOC[t])}</i>`).join('')}</span>`;
   }
   const etiquetaEstado = o => CERRADA.includes(o.estado)
     ? `<span class="ar-est ${o.estado === 'pendiente' ? 'ar-est--pend' : ''}">${esc(o.estado.charAt(0).toUpperCase() + o.estado.slice(1))}</span>` : '';
@@ -551,7 +555,7 @@
       ${st.v === 'obra' ? entregaObra(f) : ''}
       ${vis.length ? `<div class="ar-rows">` + vis.map(o => `<button type="button" class="ar-r" data-oc="${esc(o.id)}" aria-current="${o.id === vista.oc}">
           <span class="ar-r-tx"><b>${esc(otra === 'obra' ? o.obra || 'Sin obra' : o.prov || 'Sin proveedor')}</b>
-            <span class="ar-r-l2"><small>${esc(o.nro)} · ${st.v === 'mes' ? diaMes(o.ts) : fecha(o.ts)}</small>${aviso(o)}</span></span></button>`).join('') + `</div>`
+            <span class="ar-r-l2"><small>${esc(o.nro)} · ${st.v === 'mes' ? diaMes(o.ts) : fecha(o.ts)}</small></span></span>${aviso(o)}</button>`).join('') + `</div>`
         : `<div class="ar-ph">No hay OC incompletas en esta carpeta.</div>`}
       ${l.length > limite ? `<button type="button" class="ar-mas" id="ar-mas">Ver ${Math.min(PAGINA, l.length - limite)} más</button>` : ''}`;
   }
